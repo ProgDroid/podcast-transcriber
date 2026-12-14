@@ -1,0 +1,305 @@
+"""Phase-2 acceptance flows on the fake collection.
+
+These compose the same pure `corpus/` calls the Modal app makes, so the spec's
+acceptance criteria 4 and 5 and the plan's Review Focus 3 and 5 are asserted
+end to end rather than narrated. Each flow ends on the state a reader cares
+about: the name per label, `identity_version` on every record, and the Action
+`plan_episode` returns.
+
+Chunk boundaries are moved for real: `build_chunks_from_text` is run at two
+`MAX_CHUNK_WORDS` settings, so the two chunk sets differ in COUNT and in where
+each label sits. A positional carry would therefore put names on the wrong
+passages and the tests below would see it.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from corpus import chunking
+from corpus.chunking import build_chunks_from_text
+from corpus.completeness import plan_episode
+from corpus.identify import carry_identity, plan_repair_updates, stamp_chunks
+from corpus.identity import IDENTITY_VERSION, RULES_VERSION
+from corpus.identity_map import (
+    build_identity_map,
+    identified_from_map,
+    identity_map_path,
+    map_payload,
+)
+from corpus.planning import Action
+from corpus.rechunk import rechunk_write
+from corpus.store import episode_where, paged_get
+from corpus.writing import upsert_then_prune
+
+SHOW, EP, DATE = "Geopolitical Cousins", "73", "2026-07-29"
+NAMES = {"SPEAKER_00": "Alice", "SPEAKER_01": "Bob"}
+
+
+def _words(tag: str, n: int) -> str:
+    return " ".join(f"{tag}{i}" for i in range(n))
+
+
+# 40 + 15 + 40 + 10 words, three clusters. SPEAKER_02 is short and last.
+TEXT = (
+    "# Geopolitical Cousins - Episode 73\n\n"
+    f"[SPEAKER_00] 0.0s - {_words('a', 40)}\n"
+    f"[SPEAKER_01] 10.0s - {_words('b', 15)}\n"
+    f"[SPEAKER_00] 20.0s - {_words('c', 40)}\n"
+    f"[SPEAKER_02] 30.0s - {_words('d', 10)}\n"
+)
+
+
+def _build(monkeypatch, max_words: int, *, rules_version: str = RULES_VERSION):
+    monkeypatch.setattr(chunking, "MAX_CHUNK_WORDS", max_words)
+    monkeypatch.setattr(chunking, "CHUNK_OVERLAP_WORDS", 3)
+    return build_chunks_from_text(TEXT, SHOW, EP, "", DATE, rules_version=rules_version)
+
+
+def _store(collection, chunks: list[dict]) -> None:
+    upsert_then_prune(
+        collection,
+        chunks,
+        [[0.0]] * len(chunks),
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        episode_guid=None,
+    )
+
+
+def _records(collection) -> list[tuple[str, str, dict]]:
+    got = paged_get(
+        collection,
+        episode_where(SHOW, EP, DATE),
+        include=["metadatas", "documents"],
+    )
+    return sorted(
+        zip(got["ids"], got["documents"], got["metadatas"], strict=True),
+        key=lambda r: r[0],
+    )
+
+
+def _plan(collection) -> Action:
+    return plan_episode(
+        collection,
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        transcript_text=TEXT,
+    )
+
+
+def _rechunk(collection, chunks, saved: list[dict]):
+    return rechunk_write(
+        collection,
+        chunks,
+        [[1.0]] * len(chunks),
+        TEXT,
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        episode_guid=None,
+        save_map=saved.append,
+    )
+
+
+def test_a_rules_bump_re_carries_every_name_with_no_audio(collection, monkeypatch):
+    # Stored under the OLD rules, at a chunk size of 20, identified: Alice and
+    # Bob named, SPEAKER_02 matched nobody.
+    old = _build(monkeypatch, 20, rules_version="old-rules")
+    assert stamp_chunks(old, NAMES, identity_version=IDENTITY_VERSION) > 0
+    _store(collection, old)
+
+    # Rules bumped: boundaries move (chunk size 12), the count changes.
+    new = _build(monkeypatch, 12)
+    assert len(new) != len(old)
+    old_labels = [c["metadata"]["speaker"] for c in old]
+    new_labels = [c["metadata"]["speaker"] for c in new]
+    assert new_labels[: len(old_labels)] != old_labels[: len(new_labels)]
+    assert _plan(collection) is Action.RECHUNK
+
+    saved: list[dict] = []
+    result = _rechunk(collection, new, saved)
+
+    assert result["refused"] == [] and result["unmapped"] == []
+    assert result["stamped"] > 0 and result["map_saved"] is True
+    records = _records(collection)
+    assert len(records) == len(new)
+    for _id, document, meta in records:
+        label = meta["speaker"]
+        # The name for the label, on the passage that label spoke.
+        assert document.startswith(f"[{label}]")
+        assert meta.get("speaker_id") == NAMES.get(label)
+        assert meta["identity_version"] == IDENTITY_VERSION
+        assert meta["rules_version"] == RULES_VERSION
+    assert {m["speaker"] for _, _, m in records} == {
+        "SPEAKER_00",
+        "SPEAKER_01",
+        "SPEAKER_02",
+    }
+    assert _plan(collection) is Action.SKIP
+
+
+def test_a_re_transcribe_leaves_no_stale_speaker_id(collection, monkeypatch):
+    # Same chunk count both times, so positional ids collide and Chroma's
+    # metadata merge would keep the old name if the delete did not run.
+    old = _build(monkeypatch, 20)
+    stamp_chunks(old, {"SPEAKER_01": "Bob"}, identity_version=IDENTITY_VERSION)
+    _store(collection, old)
+    assert any(m.get("speaker_id") == "Bob" for _, _, m in _records(collection))
+
+    # The new transcript's clusters are numbered differently: SPEAKER_01 is
+    # gone and SPEAKER_02 matched nobody.
+    new = _build(monkeypatch, 20)
+    for chunk in new:
+        if chunk["metadata"]["speaker"] == "SPEAKER_01":
+            chunk["metadata"]["speaker"] = "SPEAKER_02"
+    stamp_chunks(new, {}, identity_version=IDENTITY_VERSION)
+    result = upsert_then_prune(
+        collection,
+        new,
+        [[1.0]] * len(new),
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        episode_guid=None,
+        replace_identity=True,
+    )
+
+    assert result["deleted"] == len(old)
+    records = _records(collection)
+    assert len(records) == len(new)
+    for _id, _doc, meta in records:
+        assert "speaker_id" not in meta
+        assert meta["identity_version"] == IDENTITY_VERSION
+    assert _plan(collection) is Action.SKIP
+
+
+def test_a_never_identified_episode_is_not_certified_by_a_rechunk(
+    collection, monkeypatch
+):
+    old = _build(monkeypatch, 20, rules_version="old-rules")
+    assert all("identity_version" not in c["metadata"] for c in old)
+    _store(collection, old)
+
+    new = _build(monkeypatch, 12)
+    saved: list[dict] = []
+    result = _rechunk(collection, new, saved)
+
+    assert result["stamped"] == 0
+    assert result["map_saved"] is False and saved == []
+    assert result["unmapped"] == ["SPEAKER_00", "SPEAKER_01", "SPEAKER_02"]
+    records = _records(collection)
+    assert len(records) == len(new)
+    for _id, _doc, meta in records:
+        assert "identity_version" not in meta
+        assert "speaker_id" not in meta
+    # Still queued for audio, not retired.
+    assert _plan(collection) is Action.IDENTIFY_ONLY
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        pytest.param(NAMES, id="named"),
+        pytest.param({}, id="nobody-matched"),
+    ],
+)
+def test_a_crash_after_the_delete_is_recovered_from_the_map_without_audio(
+    collection, monkeypatch, named
+):
+    # `named == {}` is the all-unmatched episode: identification ran, nobody
+    # matched, and the map is all-None. It must still reach SKIP, bare.
+    old = _build(monkeypatch, 20, rules_version="old-rules")
+    stamp_chunks(old, named, identity_version=IDENTITY_VERSION)
+    assert all(c["metadata"]["identity_version"] == IDENTITY_VERSION for c in old)
+    _store(collection, old)
+
+    stored = [m for _, _, m in _records(collection)]
+    mapping, conflicts = build_identity_map(stored, identity_version=IDENTITY_VERSION)
+    assert conflicts == []
+    assert mapping == {
+        "SPEAKER_00": named.get("SPEAKER_00"),
+        "SPEAKER_01": named.get("SPEAKER_01"),
+        "SPEAKER_02": None,
+    }
+    payload = map_payload(
+        mapping,
+        TEXT,
+        identity_version=IDENTITY_VERSION,
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+    )
+    assert identity_map_path("/vol", SHOW, EP, DATE).startswith("/vol/identity-maps/")
+
+    # The crash window: the delete landed, the upsert never did.
+    new = _build(monkeypatch, 12)
+    result = upsert_then_prune(
+        collection,
+        new,
+        [[1.0]] * len(new),
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        episode_guid=None,
+        replace_identity=True,
+        _skip_upsert=True,
+    )
+    assert result["deleted"] == len(old)
+    assert _records(collection) == []
+    assert _plan(collection) is Action.RECHUNK
+
+    # The next run rewrites the chunks. Nothing is stored, so the carry finds
+    # no map: the subset rule withholds the version and nothing is saved over
+    # the persisted payload.
+    saved: list[dict] = []
+    rewrite = _rechunk(collection, new, saved)
+    assert rewrite["stamped"] == 0 and rewrite["map_saved"] is False and saved == []
+    for _id, _doc, meta in _records(collection):
+        assert "identity_version" not in meta
+        assert "speaker_id" not in meta
+    assert _plan(collection) is Action.IDENTIFY_ONLY
+
+    # The repair reads the persisted map, not the audio.
+    got = paged_get(collection, episode_where(SHOW, EP, DATE), include=["metadatas"])
+    labels = {m["speaker"] for m in got["metadatas"]}
+    identified = identified_from_map(
+        payload, TEXT, labels, identity_version=IDENTITY_VERSION
+    )
+    assert identified == named
+    plan = plan_repair_updates(
+        got["ids"],
+        got["metadatas"],
+        identified or {},
+        identity_version=IDENTITY_VERSION,
+    )
+    assert plan.refusal is None
+    assert len(plan.ids) == len(new)
+    collection.update(ids=plan.ids, metadatas=plan.metadatas)
+
+    records = _records(collection)
+    assert len(records) == len(new)
+    for _id, _doc, meta in records:
+        assert meta["identity_version"] == IDENTITY_VERSION
+        assert meta.get("speaker_id") == named.get(meta["speaker"])
+    assert _plan(collection) is Action.SKIP
+
+
+def test_the_carry_joins_on_label_not_position(monkeypatch):
+    # Pure check on the same fixtures, so the mutation has a second witness
+    # that does not go through the collection.
+    old = _build(monkeypatch, 20)
+    stamp_chunks(old, NAMES, identity_version=IDENTITY_VERSION)
+    new = _build(monkeypatch, 12)
+    assert len(new) != len(old)
+    stored = [c["metadata"] for c in old]
+    stamped, refused, unmapped = carry_identity(
+        stored, new, identity_version=IDENTITY_VERSION
+    )
+    assert (refused, unmapped) == ([], [])
+    assert stamped == sum(1 for c in new if c["metadata"]["speaker"] in NAMES)
+    for chunk in new:
+        meta = chunk["metadata"]
+        assert meta.get("speaker_id") == NAMES.get(meta["speaker"])
