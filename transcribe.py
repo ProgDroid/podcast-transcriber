@@ -1130,12 +1130,17 @@ def bulk_embed(show_name: str):
     timeout=7200,
 )
 def scheduled_job():
-    # `transcribe` now raises when any of its episodes failed, so these three
+    # `transcribe` now raises when any of its episodes failed, so these
     # calls must be isolated from each other. Left as bare sequential calls,
-    # one show's bad episode would abort the two shows after it -- exactly the
+    # one show's bad episode would abort the shows after it -- exactly the
     # "abort the batch over one bad item" behaviour the per-episode failure
-    # list exists to avoid, reintroduced one level up. Run all three, then
+    # list exists to avoid, reintroduced one level up. Run all of them, then
     # fail if any did, so the run is still loudly unsuccessful.
+    #
+    # The Observing Japan Podcast was dropped from the nightly on 2026-12-14:
+    # weekly from 2026-05-12, nothing after 2026-06-19, believed cancelled.
+    # Its 7 stored episodes stay in the collection and remain searchable;
+    # only polling stops.
     shows = [
         (
             "https://feeds.captivate.fm/geopolitical-cousins/",
@@ -1144,10 +1149,6 @@ def scheduled_job():
         (
             "https://feeds.captivate.fm/jacob-shapiro/",
             "The Jacob Shapiro Podcast",
-        ),
-        (
-            "https://api.substack.com/feed/podcast/868206/s/386602.rss",
-            "The Observing Japan Podcast",
         ),
     ]
     failures: list[str] = []
