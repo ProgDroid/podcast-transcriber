@@ -32,8 +32,16 @@ from corpus.rechunk import rechunk_write
 from corpus.remap import is_non_episode
 from corpus.writing import _episode_ids_and_non_episode_ids
 
-# One name cannot show that names land by LABEL rather than by position; two
-# can (plan Task 7, step 2: "at least two named clusters").
+# An episode filter (plan Task 7, step 2: "at least two named clusters"), so
+# the read-back checks more than one name. It does NOT make the trial prove the
+# label join: the trial requires SKIP before and stored_count ==
+# new_chunk_count, so chunk boundaries do not move and a label join and a
+# position join give the same answer. What the trial proves is the production
+# delete, the map save, the read-back inside the write and the rewrite. The
+# label join is proven by the mutation-checked tests in
+# tests/test_identity_phase2_flow.py:
+# test_a_rules_bump_re_carries_every_name_with_no_audio and
+# test_the_carry_joins_on_label_not_position.
 MIN_NAMED_CLUSTERS = 2
 
 
@@ -182,8 +190,7 @@ def build_trial(
     named = sum(1 for person in names_before.values() if person is not None)
     if named < MIN_NAMED_CLUSTERS:
         refusals.append(
-            f"{named} named cluster(s); a trial needs at least "
-            f"{MIN_NAMED_CLUSTERS} to show names land by label"
+            f"{named} named cluster(s); a trial needs at least {MIN_NAMED_CLUSTERS}"
         )
     if delete_count != len(episode):
         refusals.append(

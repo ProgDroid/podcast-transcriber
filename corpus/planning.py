@@ -121,6 +121,33 @@ def cap_work(episodes: list[dict], cap: int) -> tuple[list[dict], int]:
     return list(episodes[:cap]), max(0, len(episodes) - cap)
 
 
+def cap_rechunk(
+    show: str, episodes: list[dict], cap: int
+) -> tuple[list[dict], int, str | None]:
+    """`cap_work` for RECHUNK, plus a failure line when the cap holds any back.
+
+    While `RECHUNK_CAP` is 0, an episode with a transcript and zero records
+    plans RECHUNK -- a new episode whose first Chroma write failed, or a
+    TRANSCRIBE that crashed after its delete -- and nothing rewrites it. A
+    count alone (`(1 left)`) is loud on the night it fails and quiet every
+    night after, so the held episodes are named, in the plan's order, as a
+    failure the caller adds to the show's verdict.
+    """
+    todo, left = cap_work(episodes, cap)
+    if left == 0:
+        return todo, left, None
+    held = ", ".join(
+        f"ep{e['episode_number']} ({e['date']})" for e in episodes[len(todo) :]
+    )
+    return (
+        todo,
+        left,
+        f"{show}: {left} episode(s) planned for RECHUNK held by "
+        f"RECHUNK_CAP = {cap}: {held}. They wait for RECHUNK_CAP to be raised "
+        f"(docs/operations.md, phase 2 section).",
+    )
+
+
 def guard_transcribe(
     episodes: list[dict], threshold: int = TRANSCRIBE_ANOMALY_THRESHOLD
 ) -> tuple[list[dict], str | None]:

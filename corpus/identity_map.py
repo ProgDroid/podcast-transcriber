@@ -52,9 +52,10 @@ def build_identity_map(
     nothing about its cluster: counting it turns "never identified" into
     "nobody matched", and a caller would then certify the episode with no
     names. Non-episode records (book uploads that can share a triple or guid)
-    are skipped, `UNKNOWN` is skipped, and within one label PRESENT BEATS
-    ABSENT. A label whose records name two different people is reported as
-    conflicting, sorted so two runs over the same data print the same line.
+    are skipped, `UNKNOWN` is skipped, an empty `speaker_id` counts as no
+    name, and within one label PRESENT BEATS ABSENT. A label whose records
+    name two different people is reported as conflicting, sorted so two runs
+    over the same data print the same line.
     """
     mapping: dict[str, str | None] = {}
     conflicting: set[str] = set()
@@ -67,7 +68,10 @@ def build_identity_map(
         label = meta.get("speaker")
         if not _is_cluster(label):
             continue
-        person = meta.get("speaker_id")
+        # "" is not a name, as `plan_repair_updates` already holds: counting
+        # it would report "" against a real name as a conflict, and a label
+        # whose only value is "" would save a map that is always rejected.
+        person = meta.get("speaker_id") or None
         if label not in mapping:
             mapping[label] = person
             continue
@@ -80,6 +84,24 @@ def build_identity_map(
         conflicting.add(label)
 
     return mapping, sorted(conflicting)
+
+
+def stored_episode_labels(stored: list[dict]) -> set[str]:
+    """The `speaker` labels of an episode's stored records, for `identified_from_map`.
+
+    Non-episode records (book uploads that can share a triple or guid) are
+    skipped, as `build_identity_map` skips them: a label only a book record
+    carries is never in the map, and counting it would send every such
+    episode to audio. Records with no `speaker` contribute nothing.
+    """
+    labels: set[str] = set()
+    for meta in stored:
+        if is_non_episode(meta):
+            continue
+        label = meta.get("speaker")
+        if isinstance(label, str):
+            labels.add(label)
+    return labels
 
 
 def _sha256(text: str) -> str:

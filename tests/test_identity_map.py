@@ -12,6 +12,7 @@ from corpus.identity_map import (
     identified_from_map,
     identity_map_path,
     map_payload,
+    stored_episode_labels,
 )
 
 TEXT = "[SPEAKER_00] hello\n[SPEAKER_01] hi\n"
@@ -231,3 +232,57 @@ def test_a_non_string_map_key_falls_back_to_audio():
     )
 
     assert got is None
+
+
+# --- "" is not a name (as plan_repair_updates already holds) ----------------
+
+
+def test_an_empty_speaker_id_beside_a_name_maps_to_the_name_without_conflict():
+    for order in (["", "Alice"], ["Alice", ""]):
+        stored = [_rec("SPEAKER_00", person) for person in order]
+        mapping, conflicting = build_identity_map(
+            stored, identity_version=IDENTITY_VERSION
+        )
+        assert mapping == {"SPEAKER_00": "Alice"}, order
+        assert conflicting == [], order
+
+
+def test_a_label_whose_only_speaker_id_is_empty_maps_to_none():
+    mapping, conflicting = build_identity_map(
+        [_rec("SPEAKER_00", ""), _rec("SPEAKER_00", "")],
+        identity_version=IDENTITY_VERSION,
+    )
+    assert mapping == {"SPEAKER_00": None}
+    assert conflicting == []
+
+
+# --- stored_episode_labels --------------------------------------------------
+
+
+def test_stored_episode_labels_skips_non_episode_records_and_missing_labels():
+    stored = [
+        _rec("SPEAKER_00"),
+        _rec("SPEAKER_01", "Alice"),
+        _rec("UNKNOWN"),
+        _rec("SPEAKER_07", source="book"),  # a book upload sharing the triple
+        {"identity_version": IDENTITY_VERSION},  # no speaker at all
+    ]
+    assert stored_episode_labels(stored) == {"SPEAKER_00", "SPEAKER_01", "UNKNOWN"}
+
+
+def test_a_book_records_label_does_not_force_the_repair_to_audio():
+    stored = [
+        _rec("SPEAKER_00", "Alice"),
+        _rec("SPEAKER_01"),
+        _rec("SPEAKER_07", source="book"),
+    ]
+    payload = _payload({"SPEAKER_00": "Alice", "SPEAKER_01": None})
+
+    identified = identified_from_map(
+        payload,
+        TEXT,
+        stored_episode_labels(stored),
+        identity_version=IDENTITY_VERSION,
+    )
+
+    assert identified == {"SPEAKER_00": "Alice"}

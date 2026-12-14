@@ -5,6 +5,7 @@ from corpus.identity import IDENTITY_VERSION
 from corpus.planning import (
     RECHUNK_CAP,
     Action,
+    cap_rechunk,
     cap_work,
     decide_action,
     guard_transcribe,
@@ -318,3 +319,58 @@ def test_rechunk_cap_ships_at_zero():
     # Part 5: classify and report for a night, delete nothing. Raised to 25 by
     # its own commit after Task 7's trial run.
     assert RECHUNK_CAP == 0
+
+
+# --- cap_rechunk ------------------------------------------------------------
+#
+# While RECHUNK_CAP is 0, an episode with a transcript and zero records plans
+# RECHUNK (a new episode whose first Chroma write failed, or a TRANSCRIBE that
+# crashed after its delete) and nothing rewrites it. Printing only "(1 left)"
+# every night let that go quiet after the first, so a held episode is a
+# failure line naming it.
+
+
+def _dated(*pairs):
+    return [{"episode_number": n, "date": d} for n, d in pairs]
+
+
+def test_cap_rechunk_holding_nothing_reports_no_failure():
+    todo, left, failure = cap_rechunk("Show", _dated(("1", "2026-01-01")), 25)
+    assert [e["episode_number"] for e in todo] == ["1"]
+    assert left == 0
+    assert failure is None
+
+
+def test_cap_rechunk_with_nothing_planned_reports_no_failure():
+    assert cap_rechunk("Show", [], 0) == ([], 0, None)
+
+
+def test_cap_rechunk_at_zero_names_every_held_episode_in_plan_order():
+    planned = _dated(("12", "2026-03-04"), ("3", "2025-01-02"))
+    todo, left, failure = cap_rechunk("Show", planned, 0)
+
+    assert todo == []
+    assert left == 2
+    assert failure is not None
+    assert failure.startswith("Show: ")
+    # The plan's order, not a re-sort by number.
+    assert failure.index("ep12 (2026-03-04)") < failure.index("ep3 (2025-01-02)")
+    assert "RECHUNK_CAP" in failure
+    assert "docs/operations.md" in failure
+
+
+def test_cap_rechunk_names_only_the_held_tail():
+    planned = _dated(("1", "2026-01-01"), ("2", "2026-01-02"), ("3", "2026-01-03"))
+    todo, left, failure = cap_rechunk("Show", planned, 2)
+
+    assert [e["episode_number"] for e in todo] == ["1", "2"]
+    assert left == 1
+    assert "ep3 (2026-01-03)" in failure
+    assert "ep1 " not in failure
+    assert "ep2 " not in failure
+
+
+def test_cap_rechunk_acts_on_what_cap_work_acts_on():
+    planned = _dated(*[(str(i), f"2026-01-{i + 1:02d}") for i in range(30)])
+    todo, left, _ = cap_rechunk("Show", planned, 25)
+    assert (todo, left) == cap_work(planned, 25)

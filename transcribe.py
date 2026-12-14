@@ -292,10 +292,13 @@ def _carry_identity_forward(
 ) -> list[str]:
     """Re-apply this episode's stored cluster->person map to new chunks.
 
-    Called before any re-chunking write. WITHOUT IT a `RULES_VERSION` bump
-    would empty the corpus of names and queue 433 episodes of audio to
-    recompute names that are already known -- 56 GB to re-derive a mapping
-    the records in front of us already hold.
+    Serves the two writes that merge into the stored records rather than
+    delete them first: `EMBED_ONLY` (a torn episode, rules current) and
+    `bulk_embed`. WITHOUT IT the re-chunked chunks carry no names of their
+    own, and the episode goes back to audio to recompute names the records
+    in front of us already hold. A `RULES_VERSION` bump does not come
+    through here: it plans `RECHUNK`, and `corpus/rechunk.py::rechunk_write`
+    makes its own `carry_identity` call (and saves the map) before its delete.
 
     The join is on the diarisation label, never on position, because the
     positional layout is precisely what a re-chunk moves.
@@ -438,6 +441,7 @@ def transcribe(feed_url: str, show_name: str):
         IDENTITY_REPAIR_CAP,
         RECHUNK_CAP,
         Action,
+        cap_rechunk,
         cap_work,
         guard_transcribe,
     )
@@ -475,7 +479,11 @@ def transcribe(feed_url: str, show_name: str):
     # that raises on failure would simply be lost.
     to_identify, identity_left = cap_work(plan.to_identify, IDENTITY_REPAIR_CAP)
     # RECHUNK deletes before it writes, so its rate is capped the same way.
-    to_rechunk, rechunk_left = cap_work(plan.to_rechunk, RECHUNK_CAP)
+    # Held episodes are named as a failure (see cap_rechunk): while the cap
+    # is 0, a zero-record episode waits here and must not go quiet.
+    to_rechunk, rechunk_left, rechunk_held = cap_rechunk(
+        show_name, plan.to_rechunk, RECHUNK_CAP
+    )
 
     print(
         f"{len(plan.to_transcribe)} to transcribe, "
@@ -492,6 +500,9 @@ def transcribe(feed_url: str, show_name: str):
     )
 
     failures = list(plan.failures)
+    if rechunk_held:
+        print(f"RECHUNK HELD: {rechunk_held}")
+        failures.append(rechunk_held)
 
     # Refused, not capped, and reported as a failure so the run is loud --
     # but the show's embed and identity work still runs, and so do the shows
@@ -1020,7 +1031,7 @@ def repair_identity(show_name: str, to_identify: list[dict]) -> list[str]:
     from corpus.enrolment import MARGIN, THRESHOLD
     from corpus.identify import identify_clusters, plan_repair_updates
     from corpus.identity import IDENTITY_VERSION
-    from corpus.identity_map import identified_from_map
+    from corpus.identity_map import identified_from_map, stored_episode_labels
     from corpus.store import batched
 
     # Set here for the same reason as in `process_episodes`: this
@@ -1074,7 +1085,7 @@ def repair_identity(show_name: str, to_identify: list[dict]) -> list[str]:
             identified = identified_from_map(
                 _load_identity_map(show_name, episode_number, date_str),
                 text,
-                {m.get("speaker") for m in stored["metadatas"]} - {None},
+                stored_episode_labels(stored["metadatas"]),
                 identity_version=IDENTITY_VERSION,
             )
             from_map = identified is not None

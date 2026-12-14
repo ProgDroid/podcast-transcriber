@@ -266,7 +266,7 @@ def test_build_trial_refuses_fewer_than_two_named_clusters(collection):
 
     # The map itself is fine and would be saved...
     assert plan.expected_map is not None
-    # ...but one name cannot show that names land by label, not position.
+    # ...but the trial's episode filter asks for at least two names.
     assert any("named cluster" in r for r in plan.refusals)
 
 
