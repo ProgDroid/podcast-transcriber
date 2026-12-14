@@ -1,7 +1,8 @@
 # Design: the identity lifecycle — clearing a stale name, and healing a missing one
 
-**Status: approved in brainstorming 2026-09-05, red-teamed the same day, not
-yet implemented. Lands in two phases (Part 7).**
+**Status: approved in brainstorming 2026-09-05, red-teamed the same day. Lands
+in two phases (Part 7). Phase 1 is deployed. Phase 2 is implemented on branch
+`identity-phase-2` (2026-12-14) and not yet deployed.**
 
 Closes the two items left open by
 [`docs/speaker-identity-decisions.md`](../../speaker-identity-decisions.md)

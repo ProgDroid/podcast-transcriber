@@ -58,6 +58,14 @@ cannot represent it; it would have to be fixed in the scheme itself.
 
 ## Invariant 2: write is upsert-then-prune, never delete-then-upsert
 
+Narrowed 2026-12-14 (identity lifecycle phase 2, implemented on branch
+`identity-phase-2`, not yet deployed; spec Part 6): *upsert-then-prune remains
+the default; a delete is permitted only where the write replaces identity, and
+only while completeness-not-presence guarantees the repair.* If invariant 3 is
+ever weakened, this permission goes with it. The delete is
+`replace_identity=True` in `upsert_then_prune`, set by `TRANSCRIBE` and
+`RECHUNK`. The rest of this section describes the default path.
+
 `corpus/writing.py::upsert_then_prune` writes every chunk, then removes the
 ids the episode no longer occupies.
 

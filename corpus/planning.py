@@ -14,10 +14,10 @@ from corpus.identity import IDENTITY_VERSION, RULES_VERSION
 #
 # Deliberately a constant and not an env var: a bandwidth bound changeable in
 # the Modal dashboard with no code diff is the shape `resolve_collection_name`
-# exists to refuse. Ships at 0 so the planner classifies and reports against
-# production for one night with no bandwidth spent; raised by a one-line
-# follow-up commit once the first night's counts match Part 5's
-# pre-registration.
+# exists to refuse. It shipped at 0 so the planner classified and reported
+# against production for a night with no bandwidth spent, and was raised to 25
+# by a one-line commit (fad0d0f, 2026-12-14) after the landing order's step 3
+# confirmed the counts matched Part 5's pre-registration.
 IDENTITY_REPAIR_CAP = 25
 
 # How many episodes one run may RECHUNK, per show.

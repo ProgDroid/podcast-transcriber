@@ -146,9 +146,11 @@ that is a write-path decision with its own failure modes.
 > delete is only affordable **because** phase 1's repair path now exists to
 > re-earn a cleared name.
 >
-> Until phase 2 lands, `transcribe.py` withholds `identity_version` from
-> any episode whose stored records already carry a name, so a stale stamp
-> can be wrong but can never be **certified**. See `docs/operations.md`.
+> Update 2026-12-14: phase 2 is implemented on branch `identity-phase-2`
+> and not yet deployed. Once it is, the delete on `TRANSCRIBE` and `RECHUNK`
+> clears stale names and the phase-1 guard (which withheld `identity_version`
+> from an episode whose stored records already carried a name) is gone.
+> Until then the guard is what is live. See `docs/operations.md`.
 
 ---
 

@@ -165,21 +165,15 @@ def stamp_chunks(
     exception both skip this call entirely, so the episode is stored unstamped
     and the planner queues it for IDENTIFY_ONLY.
 
-    KNOWN EXPOSURE, confirmed by
-    `tests/test_write_path.py::test_a_stale_speaker_id_survives_a_re_transcribe`,
-    and fixed in PHASE 2 of
-    `docs/superpowers/specs/2026-09-05-identity-lifecycle-design.md`, not here.
     This function can ADD a `speaker_id` and can never REMOVE one. Chroma
     merges metadata and `corpus/writing.py` writes POSITIONAL chunk ids, so a
-    write that moves a chunk boundary leaves chunk i carrying the PREVIOUS
-    run's `speaker_id`. The cure is deleting the episode's records before
-    writing, which is a write-path decision (`upsert_then_prune` upserts first
-    on purpose, so a crash leaves MORE data rather than less).
-
-    Until that lands, the caller on the TRANSCRIBE path must not stamp the
-    version over records that already carry a `speaker_id` -- doing so would
-    CERTIFY positionally-stale names and retire the episode from repair. See
-    the phase-1 guard in `transcribe.py`.
+    write that moves a chunk boundary would leave chunk i carrying the
+    PREVIOUS run's `speaker_id`. Phase 2 clears that at the write, not here:
+    the TRANSCRIBE and RECHUNK paths call `upsert_then_prune` with
+    `replace_identity=True`, which deletes the episode's records first (see
+    `tests/test_write_path.py`). The EMBED_ONLY path keeps the merge and does
+    not move chunk boundaries. A caller that stamps over records it did not
+    first delete would again be certifying whatever names those records carry.
     """
     stamped = 0
     for chunk in chunks:

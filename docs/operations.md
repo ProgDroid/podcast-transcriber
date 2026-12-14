@@ -177,8 +177,9 @@ load-bearing:
 ## Identity repair, and the phase gate
 
 Design: [`docs/superpowers/specs/2026-09-05-identity-lifecycle-design.md`](superpowers/specs/2026-09-05-identity-lifecycle-design.md).
-**Phase 1 is built. Phase 2 is not.** The two constraints at the bottom of
-this section apply for as long as that is true.
+**Phase 1 is built and deployed. Phase 2 is built on branch `identity-phase-2`
+and, as of 2026-12-14, not yet deployed.** See "Phase 2" at the bottom of
+this section.
 
 ### The key, and why it is not `speaker_id`
 
@@ -232,7 +233,9 @@ repaired 25, verified current 25
   makes two distinct episodes share `episode_id_prefix` and interleave, at
   which point one label legitimately carries two people. Check the triple
   before concluding the stamps are bad.
-- **`IDENTITY NOT CERTIFIED`** — the phase-1 guard fired (see below).
+- **`Repaired from saved map Episode N`** — the repair named the episode from
+  the map a `RECHUNK` saved (see "Phase 2" below) and did not download audio.
+  The plain `Repaired Episode N` line means it went to audio.
 
 ### The landing order — do these in order
 
@@ -314,21 +317,53 @@ repaired 25, verified current 25
 Caps are **per show, per run** — `scheduled_job` calls `transcribe.remote`
 once per show behind its own `try`, so there is no cross-show accumulator.
 
-### ⚠️ Two constraints that apply until phase 2 lands
+### Phase 2: the delete, `RECHUNK`, and the saved map
 
-1. **Do not bump `RULES_VERSION`.** `EMBED_ONLY` would carry the identity map
-   forward correctly, but without phase 2's delete the old positional
-   `speaker_id`s survive on records the map does not cover.
-2. **Do not force a re-transcribe of an already-identified episode.** The
-   phase-1 guard makes this safe rather than silent — `transcribe.py` reads the
-   episode's prior records first, and withholds `identity_version` when any
-   name survives, printing `IDENTITY NOT CERTIFIED` and failing the run — but
-   the episode then needs an audio repair it would not otherwise have needed.
+Both constraints that phase 1 carried (do not bump `RULES_VERSION`; do not
+re-transcribe an identified episode) are lifted by phase 2, from the day it is
+deployed. Until then they still apply. Status as of 2026-12-14: implemented on
+branch `identity-phase-2`, not deployed.
 
-Without that guard, such a write would stamp `identity_version` onto records
-still carrying positionally-stale names, **certifying** them: the episode
-would be wrong *and* retired from `IDENTIFY_ONLY` permanently, and phase 2
-ships no rescan.
+- **`RECHUNK`** is the planner action for an episode whose stored records are
+  complete but carry an older `RULES_VERSION`. It rewrites the episode from the
+  transcript already on the volume (no GPU, no download) and, unlike
+  `EMBED_ONLY`, deletes the episode's records first, so a stale `speaker_id`
+  cannot survive on a moved chunk boundary. Ordering and tests:
+  `corpus/planning.py::decide_action`, `tests/test_planning.py`.
+- **`TRANSCRIBE`** now also deletes first (`replace_identity=True` in
+  `corpus/writing.py::upsert_then_prune`). The phase-1 guard that withheld
+  `identity_version` after a re-transcribe, and its `IDENTITY NOT CERTIFIED`
+  line, are removed. Book and other non-episode records are excluded from the
+  delete; see `tests/test_write_path.py`.
+- **`to rechunk (N left)`** is a new count on the nightly line
+  `X to transcribe, Y to re-embed, Z to rechunk (N left).` `N` is what
+  `RECHUNK_CAP` held back. `RECHUNK_CAP` is a constant in
+  `corpus/planning.py`, per show per run, and ships at `0`: with it at `0` the
+  planner reports `RECHUNK` episodes and rewrites none. It is raised to `25` by
+  its own commit after a one-episode trial. Check the file for its current
+  value rather than this page.
+- **`identity-maps/`** is a folder on the transcripts volume holding one
+  `<transcript stem>.json` per episode a `RECHUNK` has rewritten. It records
+  cluster to person, the transcript's sha256 and the `IDENTITY_VERSION` it was
+  made under. It is written, and the volume committed, before the delete, so a
+  crash after the delete does not lose the names. Code and tests:
+  `corpus/identity_map.py`, `corpus/rechunk.py`, `tests/test_identity_map.py`.
+  It is not written on `TRANSCRIBE`, because a re-transcribe changes what the
+  cluster labels mean.
+- **`Repaired from saved map Episode N`** is what the repair prints when it
+  used that map instead of audio. A map is ignored, and the repair falls back
+  to audio, when the transcript's hash or the identity version no longer
+  matches.
+- `carry_identity` counts only stored records that carry the current
+  `identity_version`, so an episode where identification never ran carries
+  nothing and stays queued, rather than being certified with no names.
+
+**Pre-registered for the first nightly after deploy:** `0 to rechunk` on both
+shows (and `(0 left)`), and an unchanged `identity backlog 0`. Reason: every
+stored record has `rules_version="1"` and nothing has changed `RULES_VERSION`.
+A nonzero count means something changed that this page did not expect:
+investigate before the next nightly. Not yet measured: the deploy has not
+happened.
 
 ## Pinning images
 

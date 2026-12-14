@@ -138,7 +138,9 @@ def upsert_then_prune(
     delete. The result's `deleted` is 0 whenever `replace_identity` is false.
 
     `_skip_prune` and `_skip_upsert` exist only so a test can simulate a crash
-    between phases. Never pass either from production code.
+    between phases. `_skip_upsert` simulates a crash right after the delete:
+    it returns there, so the prune does not run either, which is intended.
+    Never pass either from production code.
     """
     prefix = episode_id_prefix(show, episode_number, date_str)
     new_ids = [chunk_id(prefix, i) for i in range(len(chunks))]
