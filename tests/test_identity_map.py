@@ -158,6 +158,8 @@ def test_a_missing_or_malformed_map_is_not_used():
         {**good, "format": 2},
         {**good, "map": ["SPEAKER_00"]},
         {**good, "map": None},
+        {k: v for k, v in good.items() if k != "transcript_sha256"},
+        {k: v for k, v in good.items() if k != "identity_version"},
     ]
 
     for payload in cases:
@@ -207,3 +209,25 @@ def test_an_all_unmatched_map_yields_an_empty_identification():
 
     assert got == {}
     assert got is not None
+
+
+def test_a_corrupt_map_value_falls_back_to_audio():
+    for bad in (3, "", ["x"]):
+        payload = _payload({"SPEAKER_00": bad})
+
+        got = identified_from_map(
+            payload, TEXT, {"SPEAKER_00"}, identity_version=IDENTITY_VERSION
+        )
+
+        assert got is None, bad
+
+
+def test_a_non_string_map_key_falls_back_to_audio():
+    payload = _payload({"SPEAKER_00": "A"})
+    payload["map"][7] = "B"
+
+    got = identified_from_map(
+        payload, TEXT, {"SPEAKER_00"}, identity_version=IDENTITY_VERSION
+    )
+
+    assert got is None

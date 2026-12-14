@@ -132,7 +132,8 @@ def identified_from_map(
     `identity_version` (an older rules version must be re-earned from audio, or
     a rules bump would silently re-stamp old names), was derived from this very
     transcript (a re-transcribe changes what the labels mean), and covers every
-    stored cluster label (`UNKNOWN` is not required). An empty dict means the
+    stored cluster label (`UNKNOWN` is not required), with every key a str and
+    every stored label's value a non-empty str or None. An empty dict means the
     identification completed and nobody matched, which is not None.
     """
     if not isinstance(payload, dict):
@@ -146,8 +147,18 @@ def identified_from_map(
     mapping = payload.get("map")
     if not isinstance(mapping, dict):
         return None
+    if any(not isinstance(label, str) for label in mapping):
+        return None
     if any(_is_cluster(label) and label not in mapping for label in stored_labels):
         return None
+    # A value that is neither a non-empty name nor None is corruption, not
+    # "nobody matched": dropping it would certify the episode with a name
+    # missing, so fall back to audio.
+    for label in stored_labels:
+        if _is_cluster(label):
+            value = mapping[label]
+            if value is not None and not (isinstance(value, str) and value):
+                return None
     return {
         label: person
         for label, person in mapping.items()
