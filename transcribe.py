@@ -105,6 +105,20 @@ def parse_all_episodes(feed_url: str):
     return episodes
 
 
+def _embed_chunks(chunks: list, embedding_model) -> list[list[float]]:
+    """BGE vectors for `chunks`, in order. One copy for every write path."""
+    if not chunks:
+        return []
+    texts = [c["text"] for c in chunks]
+    print(f"  Embedding {len(texts)} chunks...")
+    return embedding_model.encode(
+        texts,
+        batch_size=32,
+        show_progress_bar=False,
+        normalize_embeddings=True,
+    ).tolist()
+
+
 def embed_and_store(
     chunks: list,
     embedding_model,
@@ -113,12 +127,16 @@ def embed_and_store(
     episode_number: str,
     date_str: str,
     episode_guid: str | None = None,
+    replace_identity: bool = False,
 ):
     """Embed chunks and write them as a full replacement of the episode.
 
     Replacement is of the chunk SET, not of each record: upsert merges
     metadata, so a key on the old record that the new one omits survives.
-    See corpus/writing.py's module docstring.
+    See corpus/writing.py's module docstring. `replace_identity=True` (the
+    TRANSCRIBE path only; EMBED_ONLY and bulk_embed leave it False) deletes
+    the episode's records before the upsert, which is what clears a stale
+    `speaker_id`.
     """
     from corpus.writing import upsert_then_prune
 
@@ -134,14 +152,7 @@ def embed_and_store(
             "0 chunks parsed; not stored, existing records left in place"
         )
 
-    texts = [c["text"] for c in chunks]
-    print(f"  Embedding {len(texts)} chunks...")
-    embeddings = embedding_model.encode(
-        texts,
-        batch_size=32,
-        show_progress_bar=False,
-        normalize_embeddings=True,
-    ).tolist()
+    embeddings = _embed_chunks(chunks, embedding_model)
 
     result = upsert_then_prune(
         chroma_collection,
@@ -151,8 +162,12 @@ def embed_and_store(
         episode_number=episode_number,
         date_str=date_str,
         episode_guid=episode_guid,
+        replace_identity=replace_identity,
     )
-    print(f"  Stored {result['written']} chunks, pruned {result['pruned']}.")
+    print(
+        f"  Stored {result['written']} chunks, pruned {result['pruned']}, "
+        f"deleted {result['deleted']}."
+    )
 
 
 def get_chroma_collection():
@@ -300,6 +315,23 @@ def _carry_identity_forward(
         prior, chunks, identity_version=IDENTITY_VERSION
     )
 
+    notes = _carry_notes(show, episode_number, date_str, refused, unmapped)
+    if not notes:
+        print(f"  Carried identity onto {stamped}/{len(chunks)} chunks.")
+    return notes
+
+
+def _carry_notes(
+    show: str,
+    episode_number: str,
+    date_str: str,
+    refused: list[str],
+    unmapped: list[str],
+) -> list[str]:
+    """Print and return the failure notes for a refused or unmapped carry.
+
+    One copy, shared by the EMBED_ONLY/bulk_embed carry and the RECHUNK write.
+    """
     notes: list[str] = []
     if refused:
         # NOT called corruption. A same-day unnumbered triple collision makes
@@ -325,9 +357,55 @@ def _carry_identity_forward(
             f"{sorted(unmapped)} are absent from the stored map, so no "
             f"identity was carried forward. Episode left queued for repair."
         )
-    if not notes:
-        print(f"  Carried identity onto {stamped}/{len(chunks)} chunks.")
     return notes
+
+
+def _identity_map_saver(show: str, episode_number: str, date_str: str):
+    """The `save_map` for `corpus.rechunk.rechunk_write`: durable on return.
+
+    Written to a temporary name and renamed, so a kill mid-write cannot leave
+    a truncated map; then `volume.commit()`, which must complete before
+    `rechunk_write` deletes anything (spec Part 6).
+    """
+    import json as _json
+
+    from corpus.identity_map import identity_map_path
+
+    def save(payload: dict) -> None:
+        path = identity_map_path(VOLUME_PATH, show, episode_number, date_str)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            _json.dump(payload, handle, sort_keys=True)
+        os.replace(tmp, path)
+        volume.commit()
+        print(f"  Saved identity map: {path}")
+
+    return save
+
+
+def _load_identity_map(show: str, episode_number: str, date_str: str) -> dict | None:
+    """The saved identity map for an episode, or None to fall back to audio.
+
+    Absent and unreadable both mean None; whether a readable map may be used
+    is `corpus.identity_map.identified_from_map`'s decision, not this one's.
+    """
+    import json as _json
+
+    from corpus.identity_map import identity_map_path
+
+    path = identity_map_path(VOLUME_PATH, show, episode_number, date_str)
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return _json.load(handle)
+    except (OSError, ValueError) as e:
+        print(
+            f"IDENTITY MAP UNREADABLE ep{episode_number}: {type(e).__name__}: "
+            f"{e}; falling back to audio."
+        )
+        return None
 
 
 @app.function(
@@ -358,6 +436,7 @@ def transcribe(feed_url: str, show_name: str):
     from corpus.completeness import plan_episode
     from corpus.planning import (
         IDENTITY_REPAIR_CAP,
+        RECHUNK_CAP,
         Action,
         cap_work,
         guard_transcribe,
@@ -395,10 +474,13 @@ def transcribe(feed_url: str, show_name: str):
     # per show behind its own try, so a budget threaded through a call
     # that raises on failure would simply be lost.
     to_identify, identity_left = cap_work(plan.to_identify, IDENTITY_REPAIR_CAP)
+    # RECHUNK deletes before it writes, so its rate is capped the same way.
+    to_rechunk, rechunk_left = cap_work(plan.to_rechunk, RECHUNK_CAP)
 
     print(
         f"{len(plan.to_transcribe)} to transcribe, "
-        f"{len(plan.to_embed)} to re-embed."
+        f"{len(plan.to_embed)} to re-embed, "
+        f"{len(to_rechunk)} to rechunk ({rechunk_left} left)."
     )
     # THE ABSOLUTE BACKLOG, printed every night. A count reported only as
     # a delta is indistinguishable, on night 6 of a drain, from a queue
@@ -423,12 +505,13 @@ def transcribe(feed_url: str, show_name: str):
     # the plan has work and nothing may act on it, and has_work would
     # start a GPU container to do nothing -- which is the whole cost the
     # plan/act split exists to avoid.
-    if to_transcribe or plan.to_embed:
+    if to_transcribe or plan.to_embed or to_rechunk:
         failures.extend(
             process_episodes.remote(
                 show_name,
                 plan.to_embed,
                 to_transcribe,
+                to_rechunk,
             )
         )
     elif not to_identify:
@@ -473,10 +556,14 @@ def transcribe(feed_url: str, show_name: str):
     print("\nAll done.")
 
     if failures:
+        work = (
+            len(plan.to_transcribe)
+            + len(plan.to_embed)
+            + len(to_rechunk)
+            + len(to_identify)
+        )
         raise RuntimeError(
-            f"{len(failures)} of "
-            f"{len(plan.to_transcribe) + len(plan.to_embed) + len(to_identify)} "
-            f"episodes failed:\n" + "\n".join(failures)
+            f"{len(failures)} of {work} episodes failed:\n" + "\n".join(failures)
         )
 
 
@@ -496,6 +583,7 @@ def process_episodes(
     show_name: str,
     to_embed: list[dict],
     to_transcribe: list[dict],
+    to_rechunk: list[dict],
 ) -> list[str]:
     """Do the accelerator work a plan asked for. Returns the failure list.
 
@@ -503,6 +591,10 @@ def process_episodes(
     GPU. Returns failures rather than raising them: the caller owns the
     show's verdict and has planning failures of its own to combine with
     these, and an exception crossing .remote() would lose that list.
+
+    `to_rechunk` is its own list, not merged into `to_embed`, because it is
+    the one that deletes: every decision about that delete and the identity
+    map saved ahead of it is `corpus.rechunk.rechunk_write`'s.
     """
     import gc
 
@@ -512,13 +604,9 @@ def process_episodes(
     from whisperx.diarize import DiarizationPipeline
 
     from corpus.enrolment import MARGIN, THRESHOLD
-    from corpus.identify import (
-        has_stored_identity,
-        identify_clusters,
-        stamp_chunks,
-    )
+    from corpus.identify import identify_clusters, stamp_chunks
     from corpus.identity import IDENTITY_VERSION
-    from corpus.store import episode_where, paged_get
+    from corpus.rechunk import rechunk_write
 
     # WHERE HUGGING FACE CACHES ITS WEIGHTS, decided ONCE and here.
     #
@@ -603,6 +691,67 @@ def process_episodes(
             )
             failures.append(
                 f"{show_name} ep{episode_number} ({date_str}) [embed_only]: {e}"
+            )
+            continue
+
+    for episode in to_rechunk:
+        episode_number = episode["episode_number"]
+        date_str = episode["date"]
+        try:
+            with open(
+                _transcript_path(show_name, episode), encoding="utf-8", errors="replace"
+            ) as fh:
+                text = fh.read()
+            chunks = build_chunks_from_text(
+                text,
+                show_name,
+                episode_number,
+                episode["title"],
+                date_str,
+                episode_guid=episode.get("guid"),
+            )
+            print(f"Rechunking Episode {episode_number} from transcript...")
+            result = rechunk_write(
+                collection,
+                chunks,
+                _embed_chunks(chunks, embedding_model),
+                text,
+                show=show_name,
+                episode_number=episode_number,
+                date_str=date_str,
+                episode_guid=episode.get("guid"),
+                save_map=_identity_map_saver(show_name, episode_number, date_str),
+            )
+            notes = _carry_notes(
+                show_name,
+                episode_number,
+                date_str,
+                result["refused"],
+                result["unmapped"],
+            )
+            failures.extend(notes)
+            if not notes:
+                print(
+                    f"  Carried identity onto {result['stamped']}/{len(chunks)} "
+                    f"chunks."
+                )
+            print(
+                f"  Stored {result['written']} chunks, pruned {result['pruned']}, "
+                f"deleted {result['deleted']}; identity map "
+                f"{'saved' if result['map_saved'] else 'not saved'}."
+            )
+        except Exception as e:
+            # Same isolation as the EMBED_ONLY loop: one failing episode must
+            # not skip the rest. A failure before the delete (a refused input,
+            # a failed map save) leaves the old records in place; one after it
+            # leaves zero or partial records, which fail completeness and are
+            # planned again (spec Part 6), with the map already saved.
+            print(
+                f"Failed to rechunk Episode {episode_number} "
+                f"({date_str}): {type(e).__name__}: {e}"
+            )
+            failures.append(
+                f"{show_name} ep{episode_number} ({date_str}) [rechunk]: {e}"
             )
             continue
 
@@ -726,41 +875,12 @@ def process_episodes(
                         margin=MARGIN,
                         episode_name=f"{show_name} - Episode {episode_number}",
                     )
-                    # PHASE-1 GUARD. This path has no delete before its
-                    # write until phase 2 lands, and Chroma merges
-                    # metadata onto POSITIONAL ids -- so an episode that
-                    # already carries names keeps them on chunk i while
-                    # this run's diarisation has renumbered the clusters.
-                    # Writing identity_version over that would CERTIFY
-                    # the stale names and retire the episode from
-                    # IDENTIFY_ONLY permanently, and phase 2 ships no
-                    # rescan. Withhold, report, and let the repair path
-                    # refuse it again rather than half-fix it.
-                    prior = paged_get(
-                        collection,
-                        episode_where(show_name, episode_number, date_str),
-                        include=["metadatas"],
-                    )["metadatas"]
-                    guarded = has_stored_identity(prior)
+                    # No phase-1 guard: the replace_identity delete below clears stale names.
                     stamped = stamp_chunks(
                         chunks,
                         identified,
-                        identity_version=None if guarded else IDENTITY_VERSION,
+                        identity_version=IDENTITY_VERSION,
                     )
-                    if guarded:
-                        print(
-                            f"IDENTITY NOT CERTIFIED ep{episode_number}: "
-                            f"{len(prior)} stored record(s) already carry a "
-                            f"speaker_id, and this write cannot clear them. "
-                            f"Names written; identity_version withheld so "
-                            f"the episode stays queued for repair."
-                        )
-                        failures.append(
-                            f"{show_name} ep{episode_number} ({date_str}): "
-                            f"re-transcribed over existing speaker_id(s); "
-                            f"identity_version withheld, episode left "
-                            f"queued for IDENTIFY_ONLY."
-                        )
                     print(
                         f"Identity: {len(identified)} cluster(s) named "
                         f"{sorted(set(identified.values()))}; "
@@ -827,6 +947,10 @@ def process_episodes(
                         f"{type(e).__name__}: {e}"
                     )
 
+            # replace_identity: a re-transcribe moves every boundary and
+            # renumbers the clusters, so the old records must go, not merge.
+            # No identity map is saved on this path (plan decision 2): the old
+            # labels mean nothing against the new transcript.
             embed_and_store(
                 chunks,
                 embedding_model,
@@ -835,6 +959,7 @@ def process_episodes(
                 episode_number,
                 date_str,
                 episode.get("guid"),
+                replace_identity=True,
             )
 
             os.remove(audio_path)
@@ -878,6 +1003,11 @@ def repair_identity(show_name: str, to_identify: list[dict]) -> list[str]:
     mid-run kill is harmless: an episode that did not get its version stamped
     is simply still queued.
 
+    A saved identity map (written by a RECHUNK ahead of its delete) is tried
+    before the audio, and used only when `identified_from_map` accepts it;
+    either way the result goes through the same `plan_repair_updates`
+    refusals.
+
     Known limitation, named rather than guarded: `parse_all_episodes` only
     emits entries carrying an enclosure URL, so an episode aged off its feed
     never enters a plan and can never be queued for repair. That mirrors
@@ -890,6 +1020,7 @@ def repair_identity(show_name: str, to_identify: list[dict]) -> list[str]:
     from corpus.enrolment import MARGIN, THRESHOLD
     from corpus.identify import identify_clusters, plan_repair_updates
     from corpus.identity import IDENTITY_VERSION
+    from corpus.identity_map import identified_from_map
     from corpus.store import batched
 
     # Set here for the same reason as in `process_episodes`: this
@@ -931,23 +1062,34 @@ def repair_identity(show_name: str, to_identify: list[dict]) -> list[str]:
                     "saved transcript parsed to zero segments; nothing to identify from"
                 )
 
-            _download_audio(episode["audio_url"], audio_path)
-
-            identified = identify_clusters(
-                segments,
-                audio_path,
-                embedder,
-                enrolment,
-                threshold=THRESHOLD,
-                margin=MARGIN,
-                episode_name=f"{show_name} - Episode {episode_number}",
-            )
-
             stored = paged_get(
                 collection,
                 episode_where(show_name, episode_number, date_str),
                 include=["metadatas"],
             )
+
+            # The map a RECHUNK saved before its delete, when it is still
+            # valid for this transcript, these rules and these stored labels
+            # (identified_from_map decides). Otherwise, audio.
+            identified = identified_from_map(
+                _load_identity_map(show_name, episode_number, date_str),
+                text,
+                {m.get("speaker") for m in stored["metadatas"]} - {None},
+                identity_version=IDENTITY_VERSION,
+            )
+            from_map = identified is not None
+            if identified is None:
+                _download_audio(episode["audio_url"], audio_path)
+                identified = identify_clusters(
+                    segments,
+                    audio_path,
+                    embedder,
+                    enrolment,
+                    threshold=THRESHOLD,
+                    margin=MARGIN,
+                    episode_name=f"{show_name} - Episode {episode_number}",
+                )
+
             plan = plan_repair_updates(
                 stored["ids"],
                 stored["metadatas"],
@@ -968,8 +1110,9 @@ def repair_identity(show_name: str, to_identify: list[dict]) -> list[str]:
                     ids=[plan.ids[i] for i in batch],
                     metadatas=[plan.metadatas[i] for i in batch],
                 )
+            source = "Repaired from saved map" if from_map else "Repaired"
             print(
-                f"Repaired Episode {episode_number}: {len(identified)} "
+                f"{source} Episode {episode_number}: {len(identified)} "
                 f"cluster(s) named {sorted(set(identified.values()))}; "
                 f"{len(plan.ids)} record(s) updated."
             )

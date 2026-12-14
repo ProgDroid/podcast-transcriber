@@ -188,10 +188,9 @@ def stamp_chunks(
             chunk["metadata"]["speaker_id"] = person
             stamped += 1
 
-    # None WITHHOLDS the version while still writing this run's names --
-    # the phase-1 TRANSCRIBE guard. The names computed this run are
-    # correct for this run's chunks; it is the surviving OLD records that
-    # carry stale stamps, so only the certification is unsafe.
+    # None WITHHOLDS the version while still writing this run's names. Its
+    # one caller, the phase-1 TRANSCRIBE guard, was retired in phase 2 when
+    # that path gained its delete; no production caller passes None today.
     if identity_version is None:
         return stamped
 
@@ -303,29 +302,6 @@ def carry_identity(
             stamped += 1
         meta["identity_version"] = identity_version
     return stamped, refused, unmapped
-
-
-def has_stored_identity(stored: list[dict]) -> bool:
-    """Does this episode already carry a name that a merge could preserve?
-
-    THE PHASE-1 GUARD'S PREDICATE. `stamp_chunks` runs on the TRANSCRIBE path,
-    which until phase 2 lands has no delete before its write. Chroma merges
-    metadata and the chunk ids are positional, so a re-transcribe leaves
-    chunk i holding the PREVIOUS run's `speaker_id` while the new diarisation
-    has renumbered the clusters. Writing `identity_version` over that state
-    would certify the stale names and retire the episode from IDENTIFY_ONLY
-    permanently -- and phase 2 ships no rescan, so the only recovery would be
-    an archive-wide IDENTITY_RULES_VERSION bump.
-
-    So: any surviving name at all means withhold the version and report.
-    Loud and unresolved beats silent and certified. ONE is enough -- the job
-    is to refuse to certify, not to measure how wrong the episode is.
-
-    An empty string is not a name. Chroma cannot store None, so a field a
-    repair has cleared comes back as `""`, and reading that as a name would
-    guard every episode that was ever cleared.
-    """
-    return any(meta.get("speaker_id") for meta in stored if not is_non_episode(meta))
 
 
 class RepairPlan(NamedTuple):
