@@ -1,6 +1,6 @@
 """Episodes deliberately kept out of the corpus.
 
-Four episodes are Geopolitical Cousins content republished on the Jacob
+Five episodes are Geopolitical Cousins content republished on the Jacob
 Shapiro feed. The transcripts are byte-identical apart from the header show
 name, and each was downloaded and transcribed twice. They are embedded under
 Geopolitical Cousins only.
@@ -65,6 +65,18 @@ EXCLUDED: frozenset[ExcludedEpisode] = frozenset(
             "2025-04-08",
             "3a3c0a69-ea66-46b1-a54e-7ef1ea657505",
             "cross-post of Geopolitical Cousins, 'Let Them Drink Bleach'",
+        ),
+        # Found by the 2026-12-14 restore drill: 87 chunks with text and
+        # embeddings identical to Geopolitical Cousins ep 3, same date. Feed
+        # title 'Geopolitical Cousins - Get Off Our Lawn'; its guid differs
+        # from the original's (516df8bb-...). Numbered after the renumbering.
+        # Its records are removed by purge_excluded.py, not by hand.
+        ExcludedEpisode(
+            "The Jacob Shapiro Podcast",
+            "339",
+            "2025-03-28",
+            "57462f39-52d4-443f-90c9-dce6a14fb0aa",
+            "cross-post of Geopolitical Cousins 3, 'Get Off Our Lawn!'",
         ),
     }
 )

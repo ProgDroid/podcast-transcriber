@@ -156,9 +156,16 @@ MCP endpoint to `421` on every call.
 > only copy that exists — as is already true of the region, since the EU
 > database went in July. Any destructive operation here is unrecoverable.
 
-Two deletions have been performed: two cross-post duplicate episodes, and the
-v1 collection. The procedure is worth repeating because the ordering is
-load-bearing:
+Three deletions have been performed: two cross-post duplicate episodes, the
+v1 collection, and (2026-12-14) a third cross-post, JSP 339, a copy of
+Geopolitical Cousins 3 (93 records, every text identical to the original's 93).
+For a cross-post the delete is now `purge_excluded.py` (dry run, then
+`--apply --expect N`): it deletes the stored records of every episode on the
+exclusion list, selecting them as the write path does, so a dry run reading 0
+for the older entries is its own control. The procedure is worth repeating
+because the ordering is load-bearing (the 339 delete ran before its deploy and
+the deploy followed the same night, inside the window before 09:00 UTC; do
+not rely on that window):
 
 1. **Add the exclusion first, and deploy it.** Otherwise the 09:00 UTC cron
    restores what you deleted the next morning.

@@ -86,7 +86,7 @@ def test_the_geopolitical_cousins_originals_are_not_excluded():
     assert not is_excluded("Geopolitical Cousins", "74", "2026-07-31")
 
 
-def test_exclusions_are_exactly_the_four_cross_posts():
+def test_exclusions_are_exactly_the_five_cross_posts():
     # The 2026 pair fall back to "Unknown" because Captivate publishes no
     # itunes_episode for them; the 2025 pair carry real numbers because it
     # does. Both shapes have to survive in one list, so the literal set is
@@ -98,7 +98,25 @@ def test_exclusions_are_exactly_the_four_cross_posts():
             ("The Jacob Shapiro Podcast", "Unknown", "2026-07-31"),
             ("The Jacob Shapiro Podcast", "271", "2025-04-04"),
             ("The Jacob Shapiro Podcast", "273", "2025-04-08"),
+            ("The Jacob Shapiro Podcast", "339", "2025-03-28"),
         }
+    )
+
+
+def test_jsp_339_is_excluded_by_guid_and_cousins_3_is_not():
+    # Feed title 'Geopolitical Cousins - Get Off Our Lawn'; its guid differs
+    # from the original's, so the original cannot be caught by either arm.
+    assert is_excluded(
+        "The Jacob Shapiro Podcast",
+        "999",
+        "2025-03-28",
+        "57462f39-52d4-443f-90c9-dce6a14fb0aa",
+    )
+    assert not is_excluded(
+        "Geopolitical Cousins",
+        "3",
+        "2025-03-28",
+        "516df8bb-cd43-49ed-93b6-100c4864b8ab",
     )
 
 
