@@ -20,6 +20,7 @@ Two decisions:
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from corpus.chunking import build_chunks_from_text
@@ -27,6 +28,7 @@ from corpus.identify import carry_identity
 from corpus.identity import IDENTITY_VERSION
 from corpus.identity_map import build_identity_map, map_payload
 from corpus.planning import Action
+from corpus.rechunk import rechunk_write
 from corpus.remap import is_non_episode
 from corpus.writing import _episode_ids_and_non_episode_ids
 
@@ -208,14 +210,29 @@ def build_trial(
     return plan, chunks
 
 
-def apply_refusals(plan: TrialPlan, *, expect: int) -> list[str]:
+def apply_refusals(plan: TrialPlan, *, expect: int, action_before: Action) -> list[str]:
     """Every reason `--apply --expect <expect>` must not write.
 
     `expect` is the count the operator carried by hand from the dry run; a
     mismatch means the episode moved since. A missing `--expect` is refused
     earlier, by `backfill_speaker_id._require_expect`.
+
+    `action_before` is what `plan_episode` returns before the trial. Anything
+    but SKIP is refused: SKIP after the write proves the write only if the
+    episode was SKIP before it, and an EXCLUDE episode must never be
+    rewritten. N must also equal the new chunk count, so "N records after"
+    (plan Task 7, step 3) and "as many records as chunks" are one claim.
     """
     reasons = list(plan.refusals)
+    if action_before is not Action.SKIP:
+        reasons.append(
+            f"plan_episode returns {action_before} before the trial, not SKIP"
+        )
+    if plan.stored_count != plan.new_chunk_count:
+        reasons.append(
+            f"the episode holds {plan.stored_count} records but the transcript "
+            f"chunks to {plan.new_chunk_count}; a trial needs them equal"
+        )
     if expect != plan.stored_count:
         reasons.append(
             f"--expect {expect} but the episode now holds {plan.stored_count} "
@@ -224,23 +241,117 @@ def apply_refusals(plan: TrialPlan, *, expect: int) -> list[str]:
     return reasons
 
 
+class TrialAborted(RuntimeError):
+    """The episode moved between the plan and the write; nothing was written."""
+
+
+def checked_save_map(
+    save: Callable[[dict], None], read_back: Callable[[], dict | None]
+) -> Callable[[dict], None]:
+    """`save`, then read the map back and raise unless it is the one saved.
+
+    Passed to `rechunk_write` as `save_map`, so it runs inside `before_delete`:
+    a map that did not land raises there and the delete never runs. The read
+    back proves the map was on the volume before the delete, by whatever
+    commit put it there; it does not prove which commit that was.
+    """
+
+    def save_and_check(payload: dict) -> None:
+        save(payload)
+        landed = read_back()
+        if landed != payload:
+            raise RuntimeError(
+                "the identity map did not land on the volume as saved "
+                f"(read back {'nothing' if landed is None else 'a different map'})"
+                "; nothing deleted"
+            )
+
+    return save_and_check
+
+
+def trial_write(
+    collection,
+    plan: TrialPlan,
+    chunks: list[dict],
+    embeddings: list[list[float]],
+    transcript_text: str,
+    *,
+    save_map: Callable[[dict], None],
+) -> dict:
+    """`rechunk_write` for the trial, behind a last check of the delete set.
+
+    The plan was read before the model load and the embedding, minutes
+    earlier. If the delete would now remove a different number of records,
+    the plan no longer describes the episode, so this refuses (`TrialAborted`)
+    before `rechunk_write` reads or deletes anything.
+    """
+    now = trial_delete_count(
+        collection,
+        show=plan.show,
+        episode_number=plan.episode_number,
+        date_str=plan.date,
+        episode_guid=plan.episode_guid,
+    )
+    if now != plan.delete_count:
+        raise TrialAborted(
+            f"TRIAL ABORTED, nothing written: the delete would now remove {now} "
+            f"records, the plan said {plan.delete_count}; re-run the dry run"
+        )
+    return rechunk_write(
+        collection,
+        chunks,
+        embeddings,
+        transcript_text,
+        show=plan.show,
+        episode_number=plan.episode_number,
+        date_str=plan.date,
+        episode_guid=plan.episode_guid,
+        save_map=save_map,
+    )
+
+
+def _result_failures(plan: TrialPlan, result: dict) -> list[str]:
+    """What `rechunk_write` reported, against what the plan said it would do."""
+    failures: list[str] = []
+    if result.get("deleted") != plan.delete_count:
+        failures.append(
+            f"rechunk_write deleted {result.get('deleted')}, the plan said "
+            f"{plan.delete_count}"
+        )
+    if result.get("written") != plan.new_chunk_count:
+        failures.append(
+            f"rechunk_write written {result.get('written')}, the plan said "
+            f"{plan.new_chunk_count}"
+        )
+    if result.get("map_saved") is not True:
+        failures.append(f"rechunk_write map_saved is {result.get('map_saved')!r}")
+    if result.get("refused"):
+        failures.append(f"rechunk_write refused {result.get('refused')}")
+    if result.get("unmapped"):
+        failures.append(f"rechunk_write left unmapped {result.get('unmapped')}")
+    return failures
+
+
 def verify_trial(
     plan: TrialPlan,
+    result: dict,
     after: list[dict],
     saved_map: dict | None,
     action_after: Action,
 ) -> list[str]:
     """Every reason the trial did not hold. Empty means TRIAL PASSED.
 
-    `after` is the episode's stored metadata read back (triple arm, paged);
+    `result` is what `rechunk_write` returned; `after` is the episode's
+    stored metadata read back (triple arm, paged);
     `saved_map` the map file read back from the volume (None if absent);
     `action_after` what `plan_episode` returns now.
 
     Per label, EVERY record after must carry the name the label held before:
     the write stamps a label uniformly, so one record off is a defect even
-    when the label's majority is right.
+    when the label's majority is right. A label that held no entry in the
+    map (`UNKNOWN`, chiefly) must carry no name at all.
     """
-    failures: list[str] = []
+    failures: list[str] = _result_failures(plan, result)
     episode = [m for m in after if not is_non_episode(m)]
     non_episode = len(after) - len(episode)
 
@@ -271,6 +382,17 @@ def verify_trial(
         elif values != {before}:
             got = sorted(values, key=lambda v: (v is not None, v or ""))
             failures.append(f"{label}: held {before!r} before, {got} after")
+
+    stray = sorted(
+        {
+            str(m.get("speaker"))
+            for m in episode
+            if m.get("speaker") not in plan.names_before
+            and m.get("speaker_id") is not None
+        }
+    )
+    if stray:
+        failures.append(f"label(s) {stray} carry a speaker_id but had no map entry")
 
     if plan.expected_map is None:
         failures.append("no pre-registered map: this trial should not have applied")

@@ -14,10 +14,17 @@ production one: `corpus.rechunk.rechunk_write`, fed `transcribe.py`'s own
 INSIDE the container only, so importing this file locally registers no second
 app and pulls no heavy dependency.
 
-THE VERDICT IS READ BACK, NOT REPORTED. After the write the container reads the
-episode from Chroma again and asks `plan_episode`; the map file is then read
-from the volume by THIS process, through Modal's API, so it is the committed
-copy rather than the writer's own view of its disk.
+THE VERDICT IS READ BACK, NOT ONLY REPORTED. `--apply` refuses unless the
+episode is SKIP before and N equals the new chunk count, and the write is
+aborted, with nothing written, if the delete set moved while the model loaded
+(`corpus.trial.trial_write`). Inside the write, the map is read back through
+THIS app's volume handle (`volume.read_file`, Modal's API) before the delete
+runs, and a map that did not land stops the delete. That proves the map was on
+the volume before the delete, by whatever commit put it there; it does not
+prove which commit that was. After the write the container reads the episode
+from Chroma again and asks `plan_episode`; the map file is then read once more
+by THIS process, and `verify_trial` checks both what `rechunk_write` reported
+and what was read back.
 
     # dry run: prints N, the names per label, the map, the new chunk count,
     # the Action now, and any refusal. Changes nothing.
@@ -114,9 +121,14 @@ def run_trial(
 
     from corpus.completeness import plan_episode
     from corpus.identity import transcript_filename
-    from corpus.rechunk import rechunk_write
     from corpus.store import episode_where, paged_get
-    from corpus.trial import build_trial, stored_value, trial_delete_count
+    from corpus.trial import (
+        build_trial,
+        checked_save_map,
+        stored_value,
+        trial_delete_count,
+        trial_write,
+    )
 
     collection = get_chroma_collection()
     where = episode_where(show, episode_number, date_str)
@@ -160,15 +172,16 @@ def run_trial(
 
     if not apply:
         print("DRY RUN -- nothing written.")
-        if plan.refusals:
+        would = apply_refusals(plan, expect=plan.stored_count, action_before=before)
+        if would:
             print("--apply WOULD BE REFUSED:")
-            for reason in plan.refusals:
+            for reason in would:
                 print(f"  {reason}")
         else:
             print(f"Re-run with: --apply --expect {plan.stored_count}")
         return {"plan": asdict(plan), "applied": False}
 
-    reasons = apply_refusals(plan, expect=_require_expect(expect))
+    reasons = apply_refusals(plan, expect=_require_expect(expect), action_before=before)
     if reasons:
         raise RuntimeError(
             "REFUSING --apply, nothing written:\n  " + "\n  ".join(reasons)
@@ -181,16 +194,18 @@ def run_trial(
     model = SentenceTransformer(EMBEDDING_MODEL, device="cuda", cache_folder=MODEL_PATH)
     embeddings = _embed_chunks(chunks, model)
 
-    result = rechunk_write(
+    # Raises TrialAborted, writing nothing, if the delete set moved since the
+    # plan; the map save raises, deleting nothing, if the map did not land.
+    result = trial_write(
         collection,
+        plan,
         chunks,
         embeddings,
         text,
-        show=show,
-        episode_number=episode_number,
-        date_str=date_str,
-        episode_guid=plan.episode_guid,
-        save_map=_identity_map_saver(show, episode_number, date_str),
+        save_map=checked_save_map(
+            _identity_map_saver(show, episode_number, date_str),
+            lambda: _read_saved_map(show, episode_number, date_str),
+        ),
     )
     print(
         f"rechunk_write: written {result['written']}, pruned {result['pruned']}, "
@@ -212,7 +227,10 @@ def run_trial(
 
 
 def _read_saved_map(show: str, episode_number: str, date_str: str) -> dict | None:
-    """The committed map file, read through Modal's API; None if absent."""
+    """The committed map file, read through this app's volume handle (Modal's
+    API, not a mounted path); None if absent. Used inside the container before
+    the delete and again locally after the write.
+    """
     rel = identity_map_path("", show, episode_number, date_str).lstrip("/")
     try:
         data = b"".join(volume.read_file(rel))
@@ -236,13 +254,16 @@ def main(
 
     plan = TrialPlan(**out["plan"])
     saved = _read_saved_map(show, episode, date)
-    failures = verify_trial(plan, out["after"], saved, Action(out["action_after"]))
+    failures = verify_trial(
+        plan, out["result"], out["after"], saved, Action(out["action_after"])
+    )
     if failures:
         print("TRIAL FAILED:")
         for reason in failures:
             print(f"  {reason}")
         raise RuntimeError(f"TRIAL FAILED: {len(failures)} check(s) did not hold")
     print(
-        f"TRIAL PASSED: {plan.new_chunk_count} records, identity_version on all, "
+        f"TRIAL PASSED: deleted {plan.delete_count}, wrote "
+        f"{plan.new_chunk_count} records, identity_version on all, "
         f"{len(plan.names_before)} label(s) unchanged, map file matches, SKIP"
     )
