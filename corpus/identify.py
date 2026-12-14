@@ -27,10 +27,11 @@ the second is the expected state for 27% of clusters. The caller decides.
 
 from __future__ import annotations
 
-from typing import NamedTuple, TypeGuard
+from typing import NamedTuple
 
 from corpus.embedding import cluster_crop_plan, weighted_centroid
 from corpus.enrolment import assign
+from corpus.identity_map import _is_cluster, build_identity_map
 from corpus.remap import is_non_episode
 from corpus.speakers import CLIP_MIN_TURN_S, GAP_CAP_S, merge_turns
 
@@ -202,26 +203,6 @@ def stamp_chunks(
     return stamped
 
 
-def _is_cluster(label: object) -> TypeGuard[str]:
-    """Is this label a diarisation cluster, as opposed to `UNKNOWN`?
-
-    `corpus/chunking.py` substitutes the literal `UNKNOWN` for a segment
-    carrying no speaker, and 53 of the 439 transcripts hold such a bucket
-    (measured 2026-09-05). That bucket is audio belonging to nobody in
-    particular, and naming it would be the silent over-merge this line of work
-    treats as the error that matters most.
-
-    `corpus/embedding.py::cluster_crop_plan` already filters to this same
-    prefix, so `UNKNOWN` never reaches `assign` and never acquires a
-    `speaker_id` in the first place. THE GUARANTEE IS REAL BUT INHERITED FROM
-    ANOTHER MODULE: `carry_identity` reads stored records rather than
-    `identify_clusters`' output, so it must not depend on a filter three
-    modules away staying where it is. It applies the rule itself, here, where
-    a reader of this file meets it.
-    """
-    return isinstance(label, str) and label.startswith("SPEAKER_")
-
-
 def carry_identity(
     stored: list[dict], chunks: list[dict], *, identity_version: str
 ) -> tuple[int, list[str], list[str]]:
@@ -245,6 +226,13 @@ def carry_identity(
     ATTEMPT, not outcome. Keying it only on named clusters cannot work,
     because 27% of clusters legitimately match nobody and a label with no name
     would then be indistinguishable from a label that has gone missing.
+
+    ONLY RECORDS CARRYING THE PASSED `identity_version` CONTRIBUTE. A stored
+    record where identification never ran says nothing about its cluster;
+    counting it would turn "never identified" into "nobody matched" and
+    certify the episode with no names. Such an episode comes back with every
+    incoming label unmapped and falls to audio. The build lives in
+    `corpus/identity_map.py`, shared with the persisted map.
 
     Within one label, PRESENT BEATS ABSENT. That is the ordinary shape of a
     torn episode's repair, where the records written before identification ran
@@ -293,26 +281,7 @@ def carry_identity(
     same nightly line; set iteration order would make an unchanged backlog
     look like a changing one.
     """
-    mapping: dict[str, str | None] = {}
-    conflicting: set[str] = set()
-
-    for meta in stored:
-        if is_non_episode(meta):
-            continue
-        label = meta.get("speaker")
-        if not _is_cluster(label):
-            continue
-        person = meta.get("speaker_id")
-        if label not in mapping:
-            mapping[label] = person
-            continue
-        current = mapping[label]
-        if person is None or person == current:
-            continue
-        if current is None:
-            mapping[label] = person  # present beats absent
-            continue
-        conflicting.add(label)
+    mapping, refused = build_identity_map(stored, identity_version=identity_version)
 
     incoming = {
         chunk["metadata"].get("speaker")
@@ -320,7 +289,6 @@ def carry_identity(
         if _is_cluster(chunk["metadata"].get("speaker"))
     }
     unmapped = sorted(incoming - set(mapping))
-    refused = sorted(conflicting)
 
     if refused or unmapped:
         return 0, refused, unmapped

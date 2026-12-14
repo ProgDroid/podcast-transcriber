@@ -385,8 +385,17 @@ def test_no_chunks_at_all_returns_zero_rather_than_raising():
 # hold the mapping, so it is carried forward rather than re-earned from audio.
 
 
-def _stored(speaker: str, person: str | None = None, **extra) -> dict:
+def _stored(
+    speaker: str,
+    person: str | None = None,
+    identity_version: str | None = "1@1",
+    **extra,
+) -> dict:
+    # Default "1@1" is the version these tests pass to carry_identity: only
+    # records identification ran on contribute to the map. `None` omits the key.
     meta = {"speaker": speaker}
+    if identity_version is not None:
+        meta["identity_version"] = identity_version
     if person is not None:
         meta["speaker_id"] = person
     meta.update(extra)
@@ -768,3 +777,23 @@ def test_a_book_record_does_not_trip_the_phase_1_guard():
     from corpus.identify import has_stored_identity
 
     assert has_stored_identity([_stored("SPEAKER_00", "Alice", source="book")]) is False
+
+
+def test_carry_refuses_an_episode_that_was_never_identified():
+    # Stored records with no identity_version and no speaker_id say nothing
+    # about their clusters: identification never ran. Counting them would turn
+    # "never identified" into "nobody matched" and certify the episode bare.
+    from corpus.identify import carry_identity
+
+    stored = [
+        _stored("SPEAKER_00", identity_version=None),
+        _stored("SPEAKER_01", identity_version=None),
+    ]
+    chunks = [_chunk("SPEAKER_00"), _chunk("SPEAKER_01")]
+
+    stamped, refused, unmapped = carry_identity(stored, chunks, identity_version="1@1")
+
+    assert stamped == 0
+    assert refused == []
+    assert unmapped == ["SPEAKER_00", "SPEAKER_01"]
+    assert all("identity_version" not in c["metadata"] for c in chunks)
