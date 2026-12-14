@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 24cdeabe-8957-4646-96f1-bb20fa34d62f
-  modified: 2026-12-14T20:30:24.994Z
+  modified: 2026-12-14T20:32:02.726Z
 ---
 
 Chroma Cloud is being retired after Chroma agreed to join Replit (announced 2026-10-23, per secondary sources; Chroma's own notice not read). It goes **read-only on 2026-11-22**, which breaks the nightly ingest's writes. It **stops serving reads on 2026-12-22**, which kills `search_podcasts`. Self-hosted OSS Chroma (Apache 2.0) is unaffected.
@@ -22,7 +22,7 @@ Chroma Cloud is being retired after Chroma agreed to join Replit (announced 2026
 
 **The Fly app name is deliberately absent from the repo** (decided 2026-11-07; the repo is public and the name is the hostname). fly.toml has no `app =` line, so pass `-a <app>`; the examples use `<your-app>.fly.dev` and `chroma.example.test`. The three unpushed commits that named it were rewritten (now 7869e73, 55399d8 and 3bfe827), and a check of every patch, message and tree on main found 0 hits. **Never write the name into the repo, docs or this memory folder**, which is committed. Get it from fly-mcp `list_apps` or the `chroma-selfhosted` secret. If the uptime check shows bots anyway, the next step is a randomly named new app.
 
-**Follow-up checks (the agent owns these, not him):** tracked in Beads since 2026-12-14. **Backups DONE 2026-12-14 (`viamodal-4gd` closed):** the Sunday schedule runs (4 exports kept), and the restore drill PASSED via `restore_drill.py`; results in `docs/backups.md`. Still open: `viamodal-3cm` (uptime check).
+**Follow-up checks (the agent owns these, not him):** tracked in Beads since 2026-12-14. **Backups DONE 2026-12-14 (`viamodal-4gd` closed):** the Sunday schedule runs (4 exports kept), and the restore drill PASSED via `restore_drill.py`; results in `docs/backups.md`. **Uptime DONE 2026-12-14 (`viamodal-3cm` closed):** the only wake-ups were the nightly and this session's own work, with 10 h stopped in between, so no bot traffic. fly-mcp `list_machine_events` returns only its default page (about 20 events, which was one day here) and rejects `limit` (tried 1000 and 100), so it cannot see further back. Re-check only if the Fly bill moves toward the $5 line.
 - After the 2026-11-08 09:00 UTC nightly, the Fly count should rise above 30,483 if new episodes landed.
 - After Sun 2026-11-08 10:00 UTC, the first scheduled backup should appear (`backend: chroma-selfhosted`); then do a restore drill from it.
 - **On or after 2026-11-14:** check the machine's uptime through fly-mcp `list_machine_events`. Refused requests also wake it. Its name is kept out of the repo, but a name can leak in other ways. Measured: it stops about 6.5 min after the last request, so only a hit every ~6 min around the clock would keep it always on (~$3.69/mo, which could push the org past the $5 no-collect line). If it is awake far more than his own use explains, propose an unguessable app name (Fly apps cannot be renamed: new app plus copy).
