@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 27309bd2-5b49-424f-acba-3c36276e31a7
-  modified: 2026-12-14T19:36:55.173Z
+  modified: 2026-12-14T19:57:27.491Z
 ---
 
 Four follow-ups agreed 2026-09-05. **Two of them are now built.** Design of
@@ -17,7 +17,7 @@ the phase gate".
 
 **Tracked in Beads since 2026-12-14:** steps 3+4 are `viamodal-2wa`, phase 2 is `viamodal-vap` (blocked by 2wa).
 
-**STEPS 3 AND 4 DONE 2026-12-14.** Step 3 read 0 / 1 / 0 (Cousins / JSP / Observing Japan). The 1 is JSP ep 403 (2026-03-10, the old ep 331): all 91 records lack `identity_version` AND `speaker_id` (uniform; ep 402 control 49/49 stamped). They were rewritten by the renumbering re-transcription after the 09-08 stamp; the backlog has read 1 since at least 11-16. Cap raised to 25 (fad0d0f), deployed **v11** 19:36 UTC. **Close 2wa only after the 12-15 09:00 UTC nightly prints JSP `repairing 1 this run, 0 left` and `repaired 1, verified current 1`**; read the logs the same day. Pending that, phase 2 is unblocked by nothing else.
+**STEPS 3 AND 4 DONE 2026-12-14.** Step 3 read 0 / 1 / 0 (Cousins / JSP / Observing Japan). The 1 is JSP ep 403 (2026-03-10, the old ep 331): all 91 records lack `identity_version` AND `speaker_id` (uniform; ep 402 control 49/49 stamped). They were rewritten by the renumbering re-transcription after the 09-08 stamp; the backlog has read 1 since at least 11-16. Cap raised to 25 (fad0d0f), deployed **v11** 19:36 UTC. **Close 2wa only after the 12-15 09:00 UTC nightly prints JSP `repairing 1 this run, 0 left` and `repaired 1, verified current 1`**; read the logs the same day. Cousins should stay at 0. There is no third block any more: Observing Japan was dropped from the nightly in v12 (fe54073). Pending that, phase 2 is unblocked by nothing else.
 
 **PHASE 1 — BUILT AND DEPLOYED 2026-09-07 (`podcast-transcriber` v7, 18:21
 UTC). Landing-order steps 1 AND 2 of 4 done (2026-09-08); NEXT IS STEP 3,
