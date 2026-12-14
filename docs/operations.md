@@ -177,9 +177,9 @@ load-bearing:
 ## Identity repair, and the phase gate
 
 Design: [`docs/superpowers/specs/2026-09-05-identity-lifecycle-design.md`](superpowers/specs/2026-09-05-identity-lifecycle-design.md).
-**Phase 1 is built and deployed. Phase 2 is built on branch `identity-phase-2`
-and, as of 2026-12-14, not yet deployed.** See "Phase 2" at the bottom of
-this section.
+**Phases 1 and 2 are built and deployed.** Phase 2 went live as v13 on
+2026-12-14, with `RECHUNK_CAP` raised to 25 after the one-episode trial. See
+"Phase 2" at the bottom of this section.
 
 ### The key, and why it is not `speaker_id`
 
@@ -344,8 +344,12 @@ And **do not run `bulk_embed` on rules-stale episodes.** It still writes with
 the merge, not the delete, so a re-chunk that adds chunks can certify a stale
 name.
 
-Status as of 2026-12-14: implemented on branch `identity-phase-2`, not
-deployed.
+Status as of 2026-12-14: deployed as v13. The first manual run matched the
+pre-registration below (`0 to rechunk (0 left)`, `identity backlog 0` on both
+shows). The one-episode trial passed on Geopolitical Cousins ep 87 (90 records
+deleted and rewritten, both names kept, map saved, `SKIP` after), with a backup
+taken first (`2026-12-14T2330Z`, 31,053 records), and `RECHUNK_CAP` was then
+raised to 25.
 
 - **`RECHUNK`** is the planner action for an episode that has a parseable
   transcript and whose stored `rules_version` differs from `RULES_VERSION`.

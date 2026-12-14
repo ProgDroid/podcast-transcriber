@@ -315,10 +315,10 @@ def test_unparseable_still_beats_rechunk():
     )
 
 
-def test_rechunk_cap_ships_at_zero():
-    # Part 5: classify and report for a night, delete nothing. Raised to 25 by
-    # its own commit after Task 7's trial run.
-    assert RECHUNK_CAP == 0
+def test_rechunk_cap_raised_after_trial():
+    # Part 5: shipped at 0 to classify and report for a night, deleting nothing,
+    # then raised to 25 by its own commit after Task 7's trial run passed.
+    assert RECHUNK_CAP == 25
 
 
 # --- cap_rechunk ------------------------------------------------------------

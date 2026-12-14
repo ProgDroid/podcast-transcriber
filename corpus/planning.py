@@ -25,9 +25,11 @@ IDENTITY_REPAIR_CAP = 25
 # A constant for the same reason as IDENTITY_REPAIR_CAP. RECHUNK deletes an
 # episode's records before rewriting them, so its justification is blast
 # radius alone (spec 3.8): the cap bounds how much a wrong delete can cost.
-# Ships at 0 so the planner classifies and reports for a night while deleting
-# nothing; raised to 25 by its own commit after a single-episode trial.
-RECHUNK_CAP = 0
+# Shipped at 0 so the planner classified and reported for a night while
+# deleting nothing (v13, 2026-12-14: 0 to rechunk on both shows). Raised to 25
+# by its own commit after the single-episode trial (rechunk_trial.py on
+# Geopolitical Cousins ep 87, 2026-12-14: TRIAL PASSED, 90 deleted, 90 written).
+RECHUNK_CAP = 25
 
 # Above this many TRANSCRIBEs in one show's plan, the plan is refused.
 #
