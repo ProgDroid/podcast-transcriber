@@ -18,7 +18,7 @@ from corpus.identity import IDENTITY_VERSION, RULES_VERSION
 # production for one night with no bandwidth spent; raised by a one-line
 # follow-up commit once the first night's counts match Part 5's
 # pre-registration.
-IDENTITY_REPAIR_CAP = 0
+IDENTITY_REPAIR_CAP = 25
 
 # Above this many TRANSCRIBEs in one show's plan, the plan is refused.
 #
