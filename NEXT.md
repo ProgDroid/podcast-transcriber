@@ -2,52 +2,60 @@
 
 ## Where we are
 The nightly pipeline is healthy and the corpus lives on self-hosted Chroma on Fly. Every show's
-speaker-identity backlog is 0. **Phase 2 of the speaker-identity work is built and merged to
-`main`, but not deployed.** It makes a re-transcribe clear stale speaker names instead of keeping
-them, and prepares for future chunking-rule changes. Because `main` is now ahead of what runs on
-Modal (v12), the next `modal deploy transcribe.py` ships it.
+speaker-identity backlog is 0. **Phase 2 of the speaker-identity work is now live (Modal v14).**
+A re-transcribe now clears stale speaker names instead of keeping them, and an episode whose
+chunking rules are out of date gets rewritten from its saved transcript, up to 25 per show per
+night. Nothing is out of date today, so the nightly should look exactly as it did before.
 
 ## How to run
-- Tests: `uv run pytest` (548 pass). Lint: `uv run ruff check . && uv run ruff format --check . && uv run mypy`.
+- Tests: `uv run pytest`. Lint: `uv run ruff check . && uv run ruff format --check . && uv run mypy`.
 - Format with `uv run ruff format .`, never `ruff format transcribe.py`: naming an excluded file reformats it.
-- Deploy the pipeline: `uv run modal deploy transcribe.py` (live version is v12, which does NOT have phase 2 yet).
+- Deploy the pipeline: `uv run modal deploy transcribe.py` (live version is v14, matching `main`).
 - Run the nightly by hand: `uv run python -c "import modal; print(modal.Function.from_name('podcast-transcriber','scheduled_job').spawn().object_id)"`.
 - Open work: `bd ready`.
 
 ## How it behaves
 Every day at 09:00 UTC the pipeline checks the two podcast feeds (Geopolitical Cousins and the
-Jacob Shapiro Podcast), transcribes anything new, and prints one block per show. The line to watch
-is `identity backlog N`, the number of episodes still missing speaker names. After phase 2 is
-deployed, the summary line also says `N to rechunk (M left)`.
+Jacob Shapiro Podcast), transcribes anything new, and prints one block per show ending in two
+lines:
+
+    0 to transcribe, 0 to re-embed, 0 to rechunk (0 left).
+    identity backlog 0 (repairing 0 this run, 0 left)
+
+The two numbers to watch are `to rechunk` (should stay 0 until the chunking rules change) and
+`identity backlog` (episodes still missing speaker names; should stay 0).
 
 ## Try this
-Phase 2 goes live in three steps, each one you start (full detail in `docs/operations.md`,
-"Phase 2"):
-1. Deploy, then run the nightly by hand. Expect `0 to rechunk (0 left)` and `identity backlog 0`
-   on both shows.
-2. Take a backup (`uv run modal run backup.py`), then try the new delete-and-rewrite on ONE
-   episode: `rechunk_trial.py` dry run first, then `--apply --expect N`. It must print TRIAL PASSED.
-3. Only then raise `RECHUNK_CAP` from 0 to 25 in `corpus/planning.py`, commit and deploy.
+- Search for something from Geopolitical Cousins episode 87, "Schumer Derangement Syndrome"
+  (4 December). That episode was deleted and rewritten tonight as the phase 2 trial; results from
+  it should still name Jacob Shapiro and Marko Papic.
+- Glance at tomorrow's nightly email or logs: both shows should read `0 to rechunk (0 left)` and
+  `identity backlog 0`.
 
 ## Things you might notice
 - The nightly checks two shows, not three: The Observing Japan Podcast was dropped on 14 December
   (nothing since 19 June). Its 7 episodes are still searchable.
-- After deploy, a line starting `RECHUNK HELD` makes the nightly fail on purpose: it names episodes
-  waiting for the cap to be raised. None are expected.
+- There is a new folder `identity-maps/` on the transcripts volume. It holds one small file per
+  rewritten episode recording who each speaker is, so names survive a rewrite. One file exists so
+  far (Cousins ep 87).
 
 ## Tell me if
-- You get a failure email from Modal about a nightly run.
-- The trial prints anything other than TRIAL PASSED.
+- You get a failure email from Modal about a nightly run, especially one mentioning `RECHUNK`.
+- A search result from Cousins ep 87 shows no speaker names.
 
 ## Housekeeping
 - Chroma Cloud stops serving reads on 22 December. Nothing uses it any more, so it can simply expire.
-- Do not change `RULES_VERSION` (the chunking rules) yet: that waits on `viamodal-e5z`.
+- Do not change `RULES_VERSION` (the chunking rules) yet: that waits on `viamodal-e5z` below.
+- A backup was taken just before the trial (`2026-12-14T2330Z`, 31,053 records).
 
 ## Known rough edges
-- `viamodal-e5z`: a rewrite that crashes partway through a very long episode can leave its tail
-  without speaker names while it looks finished. Blocks the first chunking-rule change.
+- `viamodal-e5z`: if a rewrite crashes partway through a long episode (over 250 chunks), the end of
+  that episode can be left without speaker names while it looks finished. Blocks the first
+  chunking-rule change; worth fixing before that, not urgent otherwise.
 - `viamodal-8hy`: JSP episode 339 looks like a copy of Geopolitical Cousins episode 3, so search
   can return the same passage twice. Your call whether to exclude it.
 
 ## Feedback log
 _Your answers to the session-start question, dated, newest first._
+- 2026-12-14 (late): asked "How did the last change go?"; no answer given. The session went
+  straight to deploying phase 2.
