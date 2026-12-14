@@ -9,17 +9,32 @@ worked around -- it is how records written before a field existed acquire it
 without a backfill -- but it means a metadata key can never be removed by
 rewriting the episode, only by deleting the record.
 
-UPSERT FIRST, THEN PRUNE -- not delete-then-upsert. A new episode's delete
-matches nothing so the trickle case has no window either way, but a
-full-archive re-embed opens one destructive window per healthy episode. And
-the failure that matters is not an exception: transcribe runs with a 7200s
+UPSERT FIRST, THEN PRUNE is the default -- not delete-then-upsert. A new
+episode's delete matches nothing so the trickle case has no window either way,
+but a full-archive re-embed opens one destructive window per healthy episode.
+And the failure that matters is not an exception: transcribe runs with a 7200s
 timeout covering a whole show, and a Modal timeout kills the container without
 raising anything an `except` clause can see. Under delete-first that is a
 deleted-and-never-rewritten episode with no log line. This way a crash leaves
 a SUPERSET, never a hole, and the next run prunes it.
+
+`replace_identity=True` is the ONE permitted delete-first, and only its two
+callers set it: `TRANSCRIBE` and `RECHUNK`, the writes that move chunk
+boundaries. On those writes the merge above is a defect: chunk i keeps a
+`speaker_id` stamped when position i held a different passage, and only a
+delete clears a key. The window the delete opens is bounded by invariant 3
+(spec Part 6, docs/superpowers/specs/2026-09-05-identity-lifecycle-design.md):
+zero or partial records fail completeness, so a crash after the delete is
+planned as `RECHUNK` and rewritten from the transcript already committed to
+the volume. That recovers CHUNKS, not identity, which is why `before_delete`
+runs ahead of the first delete: the caller persists the cluster->person map
+there. The flag is always set explicitly by the caller, never derived from the
+data (spec section 3.4): a false positive here is a delete.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from corpus.identity import chunk_id, episode_id_prefix
 from corpus.remap import is_non_episode
@@ -40,7 +55,7 @@ def _matched_ids_and_non_episode_ids(
 
     Fetches metadata in the same paged pass rather than a second round trip.
     A non-episode id (e.g. a book record sharing this triple/guid) is never
-    eligible for pruning -- see `upsert_then_prune`'s guard below.
+    eligible for pruning or deletion -- see `upsert_then_prune`'s guard below.
     """
     result = paged_get(collection, where, include=["metadatas"])
     ids = set(result["ids"])
@@ -52,36 +67,19 @@ def _matched_ids_and_non_episode_ids(
     return ids, non_episode
 
 
-def upsert_then_prune(
+def _episode_ids_and_non_episode_ids(
     collection,
-    chunks: list[dict],
-    embeddings: list[list[float]],
     *,
     show: str,
     episode_number: str,
     date_str: str,
     episode_guid: str | None,
-    _skip_prune: bool = False,
-) -> dict:
-    """Write an episode's chunks, then remove whatever it no longer occupies.
+) -> tuple[set[str], set[str]]:
+    """Every id the episode occupies (both arms), and the non-episode ones.
 
-    `_skip_prune` exists only so a test can simulate a crash between the two
-    phases. Never pass it from production code.
+    Shared by the `replace_identity` delete and the prune, so the two cannot
+    disagree about which records are the episode's.
     """
-    prefix = episode_id_prefix(show, episode_number, date_str)
-    new_ids = [chunk_id(prefix, i) for i in range(len(chunks))]
-
-    for batch in batched(list(range(len(new_ids))), BATCH):
-        collection.upsert(
-            ids=[new_ids[i] for i in batch],
-            embeddings=[embeddings[i] for i in batch],
-            documents=[chunks[i]["text"] for i in batch],
-            metadatas=[chunks[i]["metadata"] for i in batch],
-        )
-
-    if _skip_prune:
-        return {"written": len(new_ids), "pruned": 0}
-
     # UNION, never "guid if present else triple". Every record written before
     # the migration is triple-keyed with no guid, so a guid-only prune matches
     # nothing and strands the entire old record set.
@@ -114,6 +112,79 @@ def upsert_then_prune(
         )
         existing |= guid_ids
         non_episode |= guid_non_episode
+    return existing, non_episode
+
+
+def upsert_then_prune(
+    collection,
+    chunks: list[dict],
+    embeddings: list[list[float]],
+    *,
+    show: str,
+    episode_number: str,
+    date_str: str,
+    episode_guid: str | None,
+    replace_identity: bool = False,
+    before_delete: Callable[[], None] | None = None,
+    _skip_prune: bool = False,
+    _skip_upsert: bool = False,
+) -> dict:
+    """Write an episode's chunks, then remove whatever it no longer occupies.
+
+    With `replace_identity`, first delete every record the episode occupies
+    on either arm, non-episode records excepted, INCLUDING the ids about to be
+    rewritten (see the module docstring). `before_delete` is called exactly
+    once, ahead of the first delete, and only when there is something to
+    delete. The result's `deleted` is 0 whenever `replace_identity` is false.
+
+    `_skip_prune` and `_skip_upsert` exist only so a test can simulate a crash
+    between phases. Never pass either from production code.
+    """
+    prefix = episode_id_prefix(show, episode_number, date_str)
+    new_ids = [chunk_id(prefix, i) for i in range(len(chunks))]
+
+    deleted = 0
+    if replace_identity:
+        # `existing - non_episode`, NOT the prune's `to_prune`: that one has
+        # the incoming ids subtracted, and those are exactly the records whose
+        # stale stamps this delete exists to clear. The non-episode guard
+        # applies unchanged (see the prune below).
+        existing, non_episode = _episode_ids_and_non_episode_ids(
+            collection,
+            show=show,
+            episode_number=episode_number,
+            date_str=date_str,
+            episode_guid=episode_guid,
+        )
+        to_delete = sorted(existing - non_episode)
+        if to_delete:
+            if before_delete is not None:
+                before_delete()
+            for batch in batched(to_delete, BATCH):
+                collection.delete(ids=batch)
+        deleted = len(to_delete)
+
+    if _skip_upsert:
+        return {"written": 0, "pruned": 0, "deleted": deleted}
+
+    for batch in batched(list(range(len(new_ids))), BATCH):
+        collection.upsert(
+            ids=[new_ids[i] for i in batch],
+            embeddings=[embeddings[i] for i in batch],
+            documents=[chunks[i]["text"] for i in batch],
+            metadatas=[chunks[i]["metadata"] for i in batch],
+        )
+
+    if _skip_prune:
+        return {"written": len(new_ids), "pruned": 0, "deleted": deleted}
+
+    existing, non_episode = _episode_ids_and_non_episode_ids(
+        collection,
+        show=show,
+        episode_number=episode_number,
+        date_str=date_str,
+        episode_guid=episode_guid,
+    )
 
     # A non-episode record (e.g. upload_book.py's book chunks) can share this
     # exact triple or guid by construction -- see corpus/remap.py's docstring
@@ -122,8 +193,9 @@ def upsert_then_prune(
     # permanently un-prunable by this function, forever -- accepted, because
     # the alternative is the 191-record book destruction this guard exists
     # to prevent, and an un-prunable stray record is recoverable by hand
-    # while a wrongly deleted corpus is not.
+    # while a wrongly deleted corpus is not. The `replace_identity` delete
+    # above honours the same guard, for the same reason.
     to_prune = [i for i in stale_ids(existing, new_ids) if i not in non_episode]
     for batch in batched(to_prune, BATCH):
         collection.delete(ids=batch)
-    return {"written": len(new_ids), "pruned": len(to_prune)}
+    return {"written": len(new_ids), "pruned": len(to_prune), "deleted": deleted}

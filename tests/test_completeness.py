@@ -111,6 +111,23 @@ def test_stale_rules_version_is_rechunked(collection):
     )
 
 
+def test_an_episode_with_a_transcript_and_zero_records_plans_rechunk(collection):
+    # Spec Part 6's recovery claim: a replace_identity delete followed by a
+    # crash before the upsert leaves zero records, and that must plan as
+    # RECHUNK (a rewrite from the committed transcript), never SKIP.
+    assert collection.count() == 0
+    assert (
+        plan_episode(
+            collection,
+            show=SHOW,
+            episode_number=EP,
+            date_str=DATE,
+            transcript_text=TRANSCRIPT,
+        )
+        is Action.RECHUNK
+    )
+
+
 def test_absent_transcript_is_transcribed(collection):
     assert (
         plan_episode(
