@@ -5,7 +5,8 @@ from __future__ import annotations
 from corpus.chunking import count_chunks_from_text
 from corpus.exclusions import is_excluded
 from corpus.planning import Action, decide_action
-from corpus.store import episode_where, is_complete, paged_get_ids
+from corpus.remap import is_non_episode
+from corpus.store import episode_where, is_complete, paged_get
 
 
 def episode_state(
@@ -13,32 +14,49 @@ def episode_state(
 ) -> tuple[list[str], int | None, str | None, str | None]:
     """Stored ids, the expected chunk count, and the two version stamps.
 
-    `identity_version` comes from the SAME head-record read that already
-    yields `n_chunks` and `rules_version`, so it costs no extra round
-    trip. That read takes one arbitrary record -- `ids[:1]` after an
-    offset-paged get with no ordering guarantee, so "the first id" is not
-    "chunk 0" -- and is only sound because every record of an episode
-    agrees. `carry_identity` stamping the version onto EVERY chunk,
-    including chunks of clusters that matched nobody, is what makes that
-    hold by construction rather than by hope.
+    A version stamp is returned only when EVERY episode record agrees on it;
+    a mixed stamp reads as None, which `decide_action` treats as not current
+    (RECHUNK for `rules_version`, IDENTIFY_ONLY for `identity_version`).
 
-    The id list is PAGED. An unlimited get() silently returns 300, so an
+    This used to read one arbitrary record and relied on every record of an
+    episode agreeing. A write killed between upsert batches breaks that
+    (viamodal-e5z): the head lands with the current stamps, the tail does not,
+    the next EMBED_ONLY's carry withholds the version from what it writes
+    while the merge keeps the head's, and a one-record read of the head
+    called the episode SKIP with its tail unnamed for good. Reading every
+    record's metadata costs nothing extra in round trips (it replaces the
+    separate head read) and measured 5.8 s for the whole corpus
+    (probe_uniformity.py, 2026-12-14, when 0 of 464 episodes were mixed).
+
+    Non-episode records (a book sharing the triple) are left out of the
+    agreement, as everywhere else, but still counted in `ids`, which feeds
+    the completeness check exactly as before.
+
+    `n_chunks` is still one record's value; `plan_episode` never uses it.
+
+    The read is PAGED. An unlimited get() silently returns 300, so an
     unpaged count against a 431-chunk episode reports short, judges a healthy
     episode torn, and re-embeds it on every run forever.
     """
     where = episode_where(show, episode_number, date_str)
-    ids = paged_get_ids(collection, where)
+    got = paged_get(collection, where, include=["metadatas"])
+    ids = got["ids"]
     if not ids:
         return [], None, None, None
-    head = collection.get(ids=ids[:1], include=["metadatas"])
-    meta = (head.get("metadatas") or [{}])[0]
-    n_chunks = meta.get("n_chunks")
+    metas = [m for m in got["metadatas"] if not is_non_episode(m)]
+    n_chunks = metas[0].get("n_chunks") if metas else None
     return (
         ids,
         n_chunks if isinstance(n_chunks, int) else None,
-        meta.get("rules_version"),
-        meta.get("identity_version"),
+        _agreed(metas, "rules_version"),
+        _agreed(metas, "identity_version"),
     )
+
+
+def _agreed(metas: list[dict], key: str) -> str | None:
+    """The value every record holds for `key`, or None if they differ."""
+    values = {m.get(key) for m in metas}
+    return values.pop() if len(values) == 1 else None
 
 
 def plan_episode(

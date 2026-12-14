@@ -31,6 +31,7 @@ from corpus.planning import Action
 from corpus.rechunk import rechunk_write
 from corpus.store import episode_where, paged_get
 from corpus.writing import upsert_then_prune
+from tests.conftest import FakeCollection
 
 SHOW, EP, DATE = "Geopolitical Cousins", "73", "2026-07-29"
 NAMES = {"SPEAKER_00": "Alice", "SPEAKER_01": "Bob"}
@@ -284,6 +285,96 @@ def test_a_crash_after_the_delete_is_recovered_from_the_map_without_audio(
     for _id, _doc, meta in records:
         assert meta["identity_version"] == IDENTITY_VERSION
         assert meta.get("speaker_id") == named.get(meta["speaker"])
+    assert _plan(collection) is Action.SKIP
+
+
+class _CrashAfterFirstUpsert(FakeCollection):
+    """Raises on the second upsert call: a container killed between batches."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.upserts = 0
+
+    def upsert(self, *args, **kwargs):
+        self.upserts += 1
+        if self.upserts > 1:
+            raise RuntimeError("container killed between upsert batches")
+        return super().upsert(*args, **kwargs)
+
+
+def test_a_crash_between_upsert_batches_is_repaired_not_skipped(monkeypatch):
+    """viamodal-e5z: the head of a torn rewrite must not certify its tail.
+
+    A RECHUNK on an episode larger than one batch is killed after its first
+    batch. The head records carry the current rules and identity versions, the
+    tail is gone, and a cluster that speaks only in the tail has no stored
+    record. The next night re-embeds (EMBED_ONLY); the carry finds that cluster
+    unmapped and withholds the version from the chunks it writes, but the
+    merge keeps the head's stamp. The episode is then NON-UNIFORM, and a state
+    read that looks at one record (the head, here: the fake returns ids sorted)
+    would call it SKIP with the tail unnamed for good.
+    """
+    names = {**NAMES, "SPEAKER_02": "Carol"}
+    collection = _CrashAfterFirstUpsert()
+
+    old = _build(monkeypatch, 20, rules_version="old-rules")
+    stamp_chunks(old, names, identity_version=IDENTITY_VERSION)
+    _store(collection, old)
+    collection.upserts = 0
+
+    new = _build(monkeypatch, 12)
+    assert _plan(collection) is Action.RECHUNK
+
+    # Batches of 3, so the first batch is the head and SPEAKER_02 (short, last)
+    # lives only in what never lands.
+    monkeypatch.setattr("corpus.writing.BATCH", 3)
+    assert "SPEAKER_02" not in {c["metadata"]["speaker"] for c in new[:3]}
+    saved: list[dict] = []
+    with pytest.raises(RuntimeError, match="between upsert batches"):
+        _rechunk(collection, new, saved)
+    assert len(saved) == 1  # the map landed before the delete
+    head = _records(collection)
+    assert len(head) == 3
+    assert all(m["identity_version"] == IDENTITY_VERSION for _, _, m in head)
+    assert _plan(collection) is Action.EMBED_ONLY
+
+    # The next night's EMBED_ONLY: carry, then the merge write.
+    collection.upserts = -1000
+    stored = [m for _, _, m in _records(collection)]
+    chunks = _build(monkeypatch, 12)
+    stamped, refused, unmapped = carry_identity(
+        stored, chunks, identity_version=IDENTITY_VERSION
+    )
+    assert (stamped, refused) == (0, [])
+    assert "SPEAKER_02" in unmapped
+    _store(collection, chunks)
+
+    records = _records(collection)
+    assert len(records) == len(new)
+    versions = {m.get("identity_version") for _, _, m in records}
+    assert versions == {IDENTITY_VERSION, None}  # non-uniform, as in production
+    assert _plan(collection) is Action.IDENTIFY_ONLY
+
+    # The repair: the saved map, no audio.
+    got = paged_get(collection, episode_where(SHOW, EP, DATE), include=["metadatas"])
+    labels = {m["speaker"] for m in got["metadatas"]}
+    identified = identified_from_map(
+        saved[0], TEXT, labels, identity_version=IDENTITY_VERSION
+    )
+    assert identified == names
+    plan = plan_repair_updates(
+        got["ids"],
+        got["metadatas"],
+        identified or {},
+        identity_version=IDENTITY_VERSION,
+    )
+    assert plan.refusal is None
+    collection.update(ids=plan.ids, metadatas=plan.metadatas)
+
+    for _id, document, meta in _records(collection):
+        assert meta["identity_version"] == IDENTITY_VERSION
+        assert meta.get("speaker_id") == names[meta["speaker"]]
+        assert document.startswith(f"[{meta['speaker']}]")
     assert _plan(collection) is Action.SKIP
 
 

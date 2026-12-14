@@ -51,6 +51,67 @@ def test_state_reads_expected_count_and_version(collection):
     assert rules == "1"
 
 
+def _restamp(collection, ids, **fields):
+    collection.update(ids=ids, metadatas=[dict(fields) for _ in ids])
+
+
+def _ids(n):
+    return [f"Geopolitical_Cousins-ep73-2026-07-29-{i}" for i in range(n)]
+
+
+def test_a_mixed_identity_version_reads_as_not_current(collection):
+    # viamodal-e5z: the head stamped, the tail not. The sorted-first record is
+    # a stamped one, so a one-record read would return the current version.
+    _seed(collection, 4, n_chunks=4, identity_version=None)
+    _restamp(collection, _ids(2), identity_version=IDENTITY_VERSION)
+    _ids_, _n, rules, identity = episode_state(collection, SHOW, EP, DATE)
+    assert rules == "1"
+    assert identity is None
+
+
+def test_a_mixed_identity_version_plans_identity_repair_not_skip(collection):
+    _seed(collection, 2, n_chunks=2, identity_version=None)
+    _restamp(collection, _ids(1), identity_version=IDENTITY_VERSION)
+    action = plan_episode(
+        collection,
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        transcript_text=TRANSCRIPT,
+    )
+    assert action is Action.IDENTIFY_ONLY
+
+
+def test_a_mixed_rules_version_plans_rechunk(collection):
+    _seed(collection, 2, n_chunks=2, rules_version="0")
+    _restamp(collection, _ids(1), rules_version="1")
+    _ids_, _n, rules, _identity = episode_state(collection, SHOW, EP, DATE)
+    assert rules is None
+    action = plan_episode(
+        collection,
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        transcript_text=TRANSCRIPT,
+    )
+    assert action is Action.RECHUNK
+
+
+def test_a_book_record_sharing_the_triple_does_not_make_an_episode_mixed(collection):
+    _seed(collection, 2, n_chunks=2)
+    collection.upsert(
+        ids=["book-0"],
+        documents=["a page"],
+        metadatas=[
+            {"show": SHOW, "episode_number": EP, "date": DATE, "source": "book"}
+        ],
+    )
+    ids, _n, rules, identity = episode_state(collection, SHOW, EP, DATE)
+    assert (rules, identity) == ("1", IDENTITY_VERSION)
+    # Completeness still counts what it always counted.
+    assert len(ids) == 3
+
+
 def test_complete_episode_is_skipped(collection):
     _seed(collection, 2, n_chunks=2)
     assert (

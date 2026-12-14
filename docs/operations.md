@@ -344,16 +344,22 @@ once per show behind its own `try`, so there is no cross-show accumulator.
 Phase 1 carried two constraints: do not bump `RULES_VERSION`, and do not
 re-transcribe an identified episode. Until phase 2 is deployed both apply.
 **Deploying it lifts only the re-transcribe constraint.** A `RULES_VERSION`
-bump must wait until both of these hold:
+bump had to wait until both of these held, and as of 2026-12-14 both do:
 
 1. `RECHUNK_CAP` has been raised, after the one-episode trial (plan Task 7,
    `rechunk_trial.py`). At `0`, a bump moves the whole archive into `RECHUNK`
-   and rewrites none of it.
-2. The parked crash case (Beads `viamodal-e5z`) is fixed or explicitly accepted. A `RECHUNK` or
+   and rewrites none of it. **Done:** trial passed, cap 25 (v14).
+2. The parked crash case (Beads `viamodal-e5z`) is fixed. A `RECHUNK` or
    `TRANSCRIBE` that crashes between upsert batches, on an episode larger than
    the store batch (`BATCH = 250` chunks, `corpus/store.py`), leaves head
-   records at the current versions over an unnamed tail, and the next plan
-   can read that episode as `SKIP`.
+   records at the current versions over an unnamed tail. **Fixed:**
+   `episode_state` now reports a version stamp only when every record of the
+   episode agrees, so that episode plans `EMBED_ONLY`, then `IDENTIFY_ONLY`,
+   and the repair names the tail (from the saved map after a `RECHUNK`, from
+   audio after a `TRANSCRIBE`). Flow test:
+   `tests/test_identity_phase2_flow.py::test_a_crash_between_upsert_batches_is_repaired_not_skipped`.
+   `probe_uniformity.py` re-counts mixed episodes in the live store (0 of 464
+   on 2026-12-14).
 
 And **do not run `bulk_embed` on rules-stale episodes.** It still writes with
 the merge, not the delete, so a re-chunk that adds chunks can certify a stale

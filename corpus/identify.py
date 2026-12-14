@@ -144,9 +144,9 @@ def stamp_chunks(
     put a value meaning "no value" into the field the MCP filter matches on.
 
     `identity_version` goes on EVERY chunk, including chunks of clusters that
-    matched nobody. That is what `episode_state`'s head-record read depends
-    on: it takes one arbitrary record and would otherwise report an episode's
-    identity from whichever chunk the paging happened to return first. The key
+    matched nobody. `episode_state` reports a version only when every record
+    of the episode agrees (viamodal-e5z), so a chunk left without it would make
+    the whole episode read as not current and re-queue it every night. The key
     answers "did identification RUN", never "did it MATCH" -- 27% of archive
     clusters legitimately match nobody, and an episode of theirs must reach
     SKIP rather than be re-queued for audio every night forever.
@@ -267,8 +267,8 @@ def carry_identity(
     `UNKNOWN` is excluded from BOTH sides of the subset test. Counting it
     would fail all 53 UNKNOWN-bucket transcripts on every run and re-download
     their audio nightly forever. Those chunks still receive
-    `identity_version`, because uniformity is what `episode_state`'s
-    single-record read depends on.
+    `identity_version`: `episode_state` reports a version only when every
+    record agrees, so one chunk without it re-queues the episode.
 
     Reports come back sorted so that two runs over the same data produce the
     same nightly line; set iteration order would make an unchanged backlog
