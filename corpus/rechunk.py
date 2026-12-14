@@ -48,8 +48,11 @@ def rechunk_write(
     unmapped label and then stamps nothing), and writes with
     `replace_identity=True`. Ahead of the first delete, the map is passed to
     `save_map` unless it is empty (nothing carried the current
-    `identity_version`, so it would read back as "nobody matched") or has a
-    conflicting label (its names are not to be trusted).
+    `identity_version`, so it would read back as "nobody matched"), the carry
+    refused a conflicting label (its names are not to be trusted), or the
+    carry left an incoming label unmapped (once the new labels are stored,
+    `identified_from_map`'s coverage check rejects such a map, so saving it
+    could only overwrite an earlier, usable one at the same path).
 
     Returns `upsert_then_prune`'s result plus `stamped`, `refused`,
     `unmapped` (both sorted) and `map_saved`.
@@ -69,16 +72,18 @@ def rechunk_write(
     prior = paged_get(
         collection, episode_where(show, episode_number, date_str), include=["metadatas"]
     )["metadatas"]
-    mapping, conflicting = build_identity_map(prior, identity_version=IDENTITY_VERSION)
     stamped, refused, unmapped = carry_identity(
         prior, chunks, identity_version=IDENTITY_VERSION
     )
+    # The mapping itself, for the payload. The decision to save reads the
+    # carry's `refused` and `unmapped`, so the conflicts are judged once.
+    mapping, _ = build_identity_map(prior, identity_version=IDENTITY_VERSION)
 
     map_saved = False
 
     def before_delete() -> None:
         nonlocal map_saved
-        if not mapping or conflicting:
+        if not mapping or refused or unmapped:
             return
         save_map(
             map_payload(

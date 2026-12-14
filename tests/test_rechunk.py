@@ -190,6 +190,35 @@ def test_rechunk_write_does_not_save_an_empty_map(collection):
         assert "identity_version" not in meta
 
 
+def test_rechunk_write_does_not_save_a_map_with_unmapped_labels(collection):
+    # The carry found SPEAKER_01 absent from the stored map. Once the new
+    # labels are stored, identified_from_map's coverage check rejects this
+    # map, so saving it could only overwrite an earlier, usable one.
+    _seed(collection, [("SPEAKER_00", "Alice"), ("SPEAKER_00", "Alice")])
+    save = _Recorder()
+
+    result = _write(collection, _incoming(["SPEAKER_00", "SPEAKER_01"]), save)
+
+    assert save.payloads == []
+    assert result["map_saved"] is False
+    assert result["unmapped"] == ["SPEAKER_01"]
+    assert result["deleted"] == 2
+
+
+def test_an_empty_map_is_not_saved_even_with_nothing_unmapped(collection):
+    # An episode whose chunks carry only UNKNOWN: no cluster label comes in,
+    # so the carry leaves nothing unmapped, and only the empty-map rule stops
+    # a map of a never-identified episode being saved.
+    _seed(collection, [("UNKNOWN", None)], version=None)
+    save = _Recorder()
+
+    result = _write(collection, _incoming(["UNKNOWN", "UNKNOWN"]), save)
+
+    assert (result["refused"], result["unmapped"]) == ([], [])
+    assert save.payloads == []
+    assert result["map_saved"] is False
+
+
 def test_an_all_unmatched_map_is_saved(collection):
     # Identified, and nobody matched: every label maps to None. That is a
     # result, not an absence, and losing it would send the episode to audio.
