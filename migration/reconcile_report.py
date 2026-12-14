@@ -32,14 +32,22 @@ FEEDS = {
 
 @app.function(
     volumes={VOLUME_PATH: volume},
-    secrets=[modal.Secret.from_name("podcast-secrets")],
+    # chroma-selfhosted carries the Fly endpoint and token. Until 2026-12-14
+    # this script built a chromadb.CloudClient instead, so for five weeks after
+    # the 2026-11-07 cutover it reconciled against the frozen Cloud copy.
+    secrets=[
+        modal.Secret.from_name("podcast-secrets"),
+        modal.Secret.from_name("chroma-selfhosted"),
+    ],
     timeout=1800,
 )
 def run() -> None:
     import email.utils
 
-    import chromadb
     import feedparser
+
+    from corpus.chroma_client import make_client
+    from corpus.store import resolve_collection_name
 
     volume_keys = set()
     for name in os.listdir(VOLUME_PATH):
@@ -62,14 +70,13 @@ def run() -> None:
                 continue
             feed_keys.add((show, str(number), date_str))
 
-    client = chromadb.CloudClient(
-        api_key=os.environ["CHROMA_API_KEY"],
-        tenant=os.environ["CHROMA_TENANT"],
-        database=os.environ["CHROMA_DATABASE"],
-    )
-    col = client.get_collection(
+    # The nightly's own client and name resolution (transcribe.
+    # get_chroma_collection); get_collection, never create, since this reads.
+    name = resolve_collection_name(
         os.environ.get("CHROMA_COLLECTION", "podcast_transcripts")
     )
+    col = make_client().get_collection(name)
+    print(f"Reading collection: {name}")
 
     # Never call get() unlimited -- it silently truncates at 300 on Cloud.
     # reconcile() itself filters out non-episode (book) records via

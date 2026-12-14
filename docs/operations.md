@@ -21,6 +21,14 @@ EXCLUDED_WITH_RECORDS (0)  INCOMPLETE (0)  FEED_UNREACHABLE (6)  CLEAN: True
 `FEED_UNREACHABLE` is expected and is **not** a fault: the earliest Jacob
 Shapiro episodes have aged off the front of their feed.
 
+> **Measured 2026-12-14, the first run against the self-hosted store** (until
+> then this script read the retired Chroma Cloud copy, see Beads
+> `viamodal-5vb`): `volume=469 feed=444 records=30960`, `MISSING (0)`,
+> `EXCLUDED_WITH_RECORDS (0)`, `FEED_UNREACHABLE (27)`, `CLEAN: True`. The 27
+> include volume files still under pre-renumbering names (for example 271 and
+> 273, which the feed now numbers 343 and 345) as well as the aged-off front;
+> not decomposed further. Treat 27 as the baseline from here.
+
 > **This number GROWS — it is a moving baseline, not a constant.** The feed
 > keeps a fixed window, so each time its front rolls, one more episode on the
 > volume stops being feed-reachable. It read `6` (episodes 1-6) when this was
