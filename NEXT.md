@@ -12,7 +12,8 @@ Podcast, episode 403, 10 March 2026), so tonight's run should fix it and then ha
 - Open work: `bd ready`.
 
 ## How it behaves
-Every day at 09:00 UTC the pipeline checks the three podcast feeds, transcribes anything new, and
+Every day at 09:00 UTC the pipeline checks the two podcast feeds (Geopolitical Cousins and the
+Jacob Shapiro Podcast), transcribes anything new, and
 prints one block per show. The line to watch is `identity backlog N`, which is the number of
 episodes still missing speaker names.
 
@@ -21,9 +22,10 @@ episodes still missing speaker names.
   Shapiro. Before tonight that episode could not match a speaker filter. After tonight it should.
 
 ## Things you might notice
-- The Observing Japan block says `Found 0 episodes in feed`. Its feed works from a normal
-  computer (7 episodes), so Substack seems to answer Modal's servers differently. Nothing is lost
-  today, since the show has had no new episodes for a long time. Filed as `viamodal-5zq`.
+- The nightly now checks two shows, not three. The Observing Japan Podcast was dropped on
+  14 December because it looks cancelled (nothing since 19 June). Its 7 episodes are still in
+  search; only the nightly check stopped. To bring it back, re-add its line in `scheduled_job`
+  in `transcribe.py`.
 
 ## Tell me if
 - You get a failure email from Modal about the 15 December run.
