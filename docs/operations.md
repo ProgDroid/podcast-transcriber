@@ -239,7 +239,13 @@ repaired 25, verified current 25
 
 ### The landing order — do these in order
 
-1. **Deploy with `IDENTITY_REPAIR_CAP = 0`** (its committed value). The
+**Status 2026-12-14: all four steps are done.** Step 3 was read that day
+(backlog 0 / 1 / 0, the 1 being JSP ep 403); step 4 was commit `fad0d0f`
+(cap raised to 25, deployed as v11); ep 403 was then repaired by a manual run
+of v12 the same day (backlog 0). The steps below are kept as the record of how
+it was done.
+
+1. **Deploy with `IDENTITY_REPAIR_CAP = 0`** (its value at the time). The
    planner classifies and reports and acts on nothing. One night of real
    classification against production with no bandwidth spent.
    - Expected on that night: `IDENTIFY_ONLY` for essentially every episode,
@@ -309,7 +315,8 @@ repaired 25, verified current 25
      the feed's oldest entry is ep 8 (2022-06-03), measured 2026-09-08. The
      "six" was the `volume=439 feed=433` gap at the top of this file, which is
      a different quantity and does not belong to this step.
-4. **Only then raise `IDENTITY_REPAIR_CAP` to 25**, as a one-line commit. It is
+4. **Only then raise `IDENTITY_REPAIR_CAP` to 25**, as a one-line commit
+   (done: `fad0d0f`, 2026-12-14). It is
    a constant and not an env var on purpose: a bandwidth bound changeable in
    the Modal dashboard with no code diff is the shape `resolve_collection_name`
    exists to refuse.
@@ -324,8 +331,11 @@ re-transcribe an identified episode) are lifted by phase 2, from the day it is
 deployed. Until then they still apply. Status as of 2026-12-14: implemented on
 branch `identity-phase-2`, not deployed.
 
-- **`RECHUNK`** is the planner action for an episode whose stored records are
-  complete but carry an older `RULES_VERSION`. It rewrites the episode from the
+- **`RECHUNK`** is the planner action for an episode that has a parseable
+  transcript and whose stored `rules_version` differs from `RULES_VERSION`.
+  `decide_action` checks this before completeness, so it covers complete
+  episodes, torn ones, and an episode with a transcript and zero records (its
+  stored version reads as `None`). It rewrites the episode from the
   transcript already on the volume (no GPU, no download) and, unlike
   `EMBED_ONLY`, deletes the episode's records first, so a stale `speaker_id`
   cannot survive on a moved chunk boundary. Ordering and tests:
@@ -351,19 +361,21 @@ branch `identity-phase-2`, not deployed.
   It is not written on `TRANSCRIBE`, because a re-transcribe changes what the
   cluster labels mean.
 - **`Repaired from saved map Episode N`** is what the repair prints when it
-  used that map instead of audio. A map is ignored, and the repair falls back
-  to audio, when the transcript's hash or the identity version no longer
-  matches.
+  used that map instead of audio. The rule for when a saved map is
+  usable, and otherwise the repair falls back to audio, is
+  `corpus/identity_map.py::identified_from_map` (for example, a different
+  transcript hash or a different identity version makes it return `None`).
 - `carry_identity` counts only stored records that carry the current
   `identity_version`, so an episode where identification never ran carries
   nothing and stays queued, rather than being certified with no names.
 
 **Pre-registered for the first nightly after deploy:** `0 to rechunk` on both
-shows (and `(0 left)`), and an unchanged `identity backlog 0`. Reason: every
-stored record has `rules_version="1"` and nothing has changed `RULES_VERSION`.
-A nonzero count means something changed that this page did not expect:
-investigate before the next nightly. Not yet measured: the deploy has not
-happened.
+shows (and `(0 left)`), and an unchanged `identity backlog 0`. Reason: the
+2026-12-14 nightly and that day's manual run both planned `0 to re-embed` on
+both shows, and under the old ordering that count included rules-stale
+episodes, so no episode is expected to be rules-stale. This is unmeasured on
+the new code until the first run. A nonzero count means something this page did
+not expect: investigate before the next nightly.
 
 ## Pinning images
 
