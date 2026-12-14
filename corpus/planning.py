@@ -20,6 +20,15 @@ from corpus.identity import IDENTITY_VERSION, RULES_VERSION
 # pre-registration.
 IDENTITY_REPAIR_CAP = 25
 
+# How many episodes one run may RECHUNK, per show.
+#
+# A constant for the same reason as IDENTITY_REPAIR_CAP. RECHUNK deletes an
+# episode's records before rewriting them, so its justification is blast
+# radius alone (spec 3.8): the cap bounds how much a wrong delete can cost.
+# Ships at 0 so the planner classifies and reports for a night while deleting
+# nothing; raised to 25 by its own commit after a single-episode trial.
+RECHUNK_CAP = 0
+
 # Above this many TRANSCRIBEs in one show's plan, the plan is refused.
 #
 # A normal night plans 0-2 per show. On 2026-11-15 the JSP feed had shifted
@@ -36,6 +45,7 @@ TRANSCRIBE_ANOMALY_THRESHOLD = 10
 class Action(StrEnum):
     TRANSCRIBE = "TRANSCRIBE"
     EMBED_ONLY = "EMBED_ONLY"
+    RECHUNK = "RECHUNK"
     IDENTIFY_ONLY = "IDENTIFY_ONLY"
     SKIP = "SKIP"
     EXCLUDE = "EXCLUDE"
@@ -66,6 +76,12 @@ def decide_action(
     Measured: 0 of 438 transcripts currently parse to zero chunks, but a total
     state machine is not the same as one no current input breaks.
 
+    The rules check comes BEFORE the completeness check. An episode that is
+    both torn and rules-stale needs the stronger action: its surviving
+    records carry boundaries and speaker ids from the old rules, so an
+    in-place embed would mix generations. RECHUNK deletes and rewrites;
+    EMBED_ONLY only fills gaps.
+
     IDENTIFY_ONLY is placed LAST, after both chunk checks. Identity is derived
     from chunks, so chunks settle first: repairing identity over an episode
     that is torn or rules-stale stamps a chunk set that is about to be
@@ -82,9 +98,9 @@ def decide_action(
         return Action.TRANSCRIBE
     if not parses_to_chunks:
         return Action.UNPARSEABLE
-    if not complete_in_chroma:
-        return Action.EMBED_ONLY
     if stored_rules_version != RULES_VERSION:
+        return Action.RECHUNK
+    if not complete_in_chroma:
         return Action.EMBED_ONLY
     if stored_identity_version != IDENTITY_VERSION:
         return Action.IDENTIFY_ONLY

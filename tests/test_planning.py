@@ -2,7 +2,13 @@ import pytest
 
 from corpus.exclusions import EXCLUDED_EPISODES, is_excluded
 from corpus.identity import IDENTITY_VERSION
-from corpus.planning import Action, cap_work, decide_action, guard_transcribe
+from corpus.planning import (
+    RECHUNK_CAP,
+    Action,
+    cap_work,
+    decide_action,
+    guard_transcribe,
+)
 
 
 def _decide(**overrides):
@@ -30,14 +36,14 @@ def test_transcript_present_but_incomplete_is_embed_only():
     assert _decide(complete_in_chroma=False) is Action.EMBED_ONLY
 
 
-def test_stale_rules_version_forces_re_embed():
+def test_stale_rules_version_forces_rechunk():
     # Completeness alone returns SKIP for every episode after migration, so
     # without this a rules-change re-embed is a silent no-op.
-    assert _decide(stored_rules_version="0") is Action.EMBED_ONLY
+    assert _decide(stored_rules_version="0") is Action.RECHUNK
 
 
-def test_absent_rules_version_forces_re_embed():
-    assert _decide(stored_rules_version=None) is Action.EMBED_ONLY
+def test_absent_rules_version_forces_rechunk():
+    assert _decide(stored_rules_version=None) is Action.RECHUNK
 
 
 def test_exclusion_beats_embed_only():
@@ -172,7 +178,7 @@ def test_identity_is_not_repaired_while_the_episode_is_torn():
 def test_identity_is_not_repaired_while_the_rules_version_is_stale():
     assert (
         _decide(stored_rules_version="0", stored_identity_version=None)
-        is Action.EMBED_ONLY
+        is Action.RECHUNK
     )
 
 
@@ -285,3 +291,30 @@ def test_guard_transcribe_does_not_alias_the_caller_list():
     todo, _ = guard_transcribe(episodes, threshold=10)
     todo.append({"episode_number": "injected"})
     assert len(episodes) == 3
+
+
+def test_rechunk_wins_over_embed_only_when_torn_and_rules_stale():
+    assert _decide(complete_in_chroma=False, stored_rules_version="0") is Action.RECHUNK
+
+
+def test_torn_but_rules_current_is_still_embed_only():
+    assert _decide(complete_in_chroma=False) is Action.EMBED_ONLY
+
+
+def test_exclusion_and_missing_transcript_still_beat_rechunk():
+    assert _decide(excluded=True, stored_rules_version="0") is Action.EXCLUDE
+    assert (
+        _decide(transcript_exists=False, stored_rules_version="0") is Action.TRANSCRIBE
+    )
+
+
+def test_unparseable_still_beats_rechunk():
+    assert (
+        _decide(parses_to_chunks=False, stored_rules_version="0") is Action.UNPARSEABLE
+    )
+
+
+def test_rechunk_cap_ships_at_zero():
+    # Part 5: classify and report for a night, delete nothing. Raised to 25 by
+    # its own commit after Task 7's trial run.
+    assert RECHUNK_CAP == 0

@@ -97,7 +97,7 @@ def test_an_over_stored_episode_is_re_embedded_not_skipped(collection):
     )
 
 
-def test_stale_rules_version_is_re_embedded(collection):
+def test_stale_rules_version_is_rechunked(collection):
     _seed(collection, 2, n_chunks=2, rules_version="0")
     assert (
         plan_episode(
@@ -107,7 +107,7 @@ def test_stale_rules_version_is_re_embedded(collection):
             date_str=DATE,
             transcript_text=TRANSCRIPT,
         )
-        is Action.EMBED_ONLY
+        is Action.RECHUNK
     )
 
 
