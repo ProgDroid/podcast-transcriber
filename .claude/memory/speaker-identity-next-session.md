@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 27309bd2-5b49-424f-acba-3c36276e31a7
-  modified: 2026-12-14T20:14:16.574Z
+  modified: 2026-12-14T22:59:31.787Z
 ---
 
 Four follow-ups agreed 2026-09-05. **Two of them are now built.** Design of
@@ -17,7 +17,7 @@ the phase gate".
 
 **Tracked in Beads since 2026-12-14:** steps 3+4 are `viamodal-2wa`, phase 2 is `viamodal-vap` (blocked by 2wa).
 
-**STEPS 3 AND 4 DONE 2026-12-14.** Step 3 read 0 / 1 / 0 (Cousins / JSP / Observing Japan). The 1 is JSP ep 403 (2026-03-10, the old ep 331): all 91 records lack `identity_version` AND `speaker_id` (uniform; ep 402 control 49/49 stamped). They were rewritten by the renumbering re-transcription after the 09-08 stamp; the backlog has read 1 since at least 11-16. Cap raised to 25 (fad0d0f), deployed **v11** 19:36 UTC. **VERIFIED AND CLOSED 2026-12-14** by a manual run of the deployed v12 `scheduled_job` (he asked for it rather than relying on a check-back the next day): JSP `repairing 1 this run, 0 left` and `repaired 1, verified current 1`, Cousins 0, call graph all SUCCESS. A store re-read showed ep 403 at 91/91 `1@1`, `speaker_id` on 43/91. The backlog is 0 everywhere. Observing Japan is no longer polled (v12, fe54073). **NEXT: phase 2 (`viamodal-vap`) is now ready**; the two constraints in `docs/operations.md` still apply until it lands.
+**STEPS 3 AND 4 DONE 2026-12-14.** Step 3 read 0 / 1 / 0 (Cousins / JSP / Observing Japan). The 1 is JSP ep 403 (2026-03-10, the old ep 331): all 91 records lack `identity_version` AND `speaker_id` (uniform; ep 402 control 49/49 stamped). They were rewritten by the renumbering re-transcription after the 09-08 stamp; the backlog has read 1 since at least 11-16. Cap raised to 25 (fad0d0f), deployed **v11** 19:36 UTC. **VERIFIED AND CLOSED 2026-12-14** by a manual run of the deployed v12 `scheduled_job` (he asked for it rather than relying on a check-back the next day): JSP `repairing 1 this run, 0 left` and `repaired 1, verified current 1`, Cousins 0, call graph all SUCCESS. A store re-read showed ep 403 at 91/91 `1@1`, `speaker_id` on 43/91. The backlog is 0 everywhere. Observing Japan is no longer polled (v12, fe54073). **PHASE 2 BUILT AND MERGED TO MAIN 2026-12-14, NOT DEPLOYED.** Plan `docs/superpowers/plans/2026-12-14-identity-lifecycle-phase-2.md`; rulings, parked findings and reviews in `docs/superpowers/reviews/2026-12-14-identity-lifecycle-phase-2-*.md`. **`main` is now AHEAD of deployed v12**: the next `modal deploy transcribe.py` ships the delete-before-write on TRANSCRIBE (stale names cleared, phase-1 guard retired at his choice) and RECHUNK at `RECHUNK_CAP = 0`. His remaining steps, each needing his yes (`docs/operations.md` § Phase 2): deploy + a manual run (expect `0 to rechunk (0 left)` and `identity backlog 0` on both shows), then backup + `rechunk_trial.py` dry run then `--apply` on one episode, then raise `RECHUNK_CAP` to 25 (the same commit revisits the RECHUNK HELD line's wording and the "1 of 0 episodes failed" total). **At deploy only the re-transcribe constraint lifts; a `RULES_VERSION` bump stays blocked by `viamodal-e5z`** (a mid-upsert crash leaves an unnamed tail that plans SKIP) and `bulk_embed` must not run on rules-stale episodes. The red-team also found and fixed a latent phase-1 bug: `carry_identity` used to certify never-identified episodes.
 
 **PHASE 1 — BUILT AND DEPLOYED 2026-09-07 (`podcast-transcriber` v7, 18:21
 UTC). Landing-order steps 1 AND 2 of 4 done (2026-09-08); NEXT IS STEP 3,
@@ -146,9 +146,9 @@ mechanism is positional ids + metadata merge, so a `RULES_VERSION` bump and a
 torn episode's repair fire it too), and invariant 3 recovers CHUNKS but says
 nothing about IDENTITY — hence persisting the map.
 
-  **Two constraints hold until phase 2 lands**, both in `docs/operations.md`:
-  do not bump `RULES_VERSION`, and do not force a re-transcribe of an
-  already-identified episode.
+  **Two constraints held until phase 2 is DEPLOYED** (superseded 2026-12-14,
+  see the top of this file): at deploy only the re-transcribe one lifts; the
+  `RULES_VERSION` one stays until `viamodal-e5z` is settled.
 
 **3. The ingest path has never executed on real data. RESOLVED 2026-09-07.**
 `probe_live_identity.py` (committed, with its result in the docstring) ran the
