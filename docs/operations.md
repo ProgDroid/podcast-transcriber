@@ -326,17 +326,35 @@ once per show behind its own `try`, so there is no cross-show accumulator.
 
 ### Phase 2: the delete, `RECHUNK`, and the saved map
 
-Both constraints that phase 1 carried (do not bump `RULES_VERSION`; do not
-re-transcribe an identified episode) are lifted by phase 2, from the day it is
-deployed. Until then they still apply. Status as of 2026-12-14: implemented on
-branch `identity-phase-2`, not deployed.
+Phase 1 carried two constraints: do not bump `RULES_VERSION`, and do not
+re-transcribe an identified episode. Until phase 2 is deployed both apply.
+**Deploying it lifts only the re-transcribe constraint.** A `RULES_VERSION`
+bump must wait until both of these hold:
+
+1. `RECHUNK_CAP` has been raised, after the one-episode trial (plan Task 7,
+   `rechunk_trial.py`). At `0`, a bump moves the whole archive into `RECHUNK`
+   and rewrites none of it.
+2. The parked crash case is fixed or explicitly accepted. A `RECHUNK` or
+   `TRANSCRIBE` that crashes between upsert batches, on an episode larger than
+   the store batch (`BATCH = 250` chunks, `corpus/store.py`), leaves head
+   records at the current versions over an unnamed tail, and the next plan
+   can read that episode as `SKIP`.
+
+And **do not run `bulk_embed` on rules-stale episodes.** It still writes with
+the merge, not the delete, so a re-chunk that adds chunks can certify a stale
+name.
+
+Status as of 2026-12-14: implemented on branch `identity-phase-2`, not
+deployed.
 
 - **`RECHUNK`** is the planner action for an episode that has a parseable
   transcript and whose stored `rules_version` differs from `RULES_VERSION`.
   `decide_action` checks this before completeness, so it covers complete
   episodes, torn ones, and an episode with a transcript and zero records (its
   stored version reads as `None`). It rewrites the episode from the
-  transcript already on the volume (no GPU, no download) and, unlike
+  transcript already on the volume. It runs in `process_episodes`' T4
+  container and embeds with BGE, but needs no whisper and no audio download.
+  Unlike
   `EMBED_ONLY`, deletes the episode's records first, so a stale `speaker_id`
   cannot survive on a moved chunk boundary. Ordering and tests:
   `corpus/planning.py::decide_action`, `tests/test_planning.py`.
@@ -352,14 +370,33 @@ branch `identity-phase-2`, not deployed.
   planner reports `RECHUNK` episodes and rewrites none. It is raised to `25` by
   its own commit after a one-episode trial. Check the file for its current
   value rather than this page.
-- **`identity-maps/`** is a folder on the transcripts volume holding one
-  `<transcript stem>.json` per episode a `RECHUNK` has rewritten. It records
+- **`RECHUNK HELD: <show>: N episode(s) planned for RECHUNK held by
+  RECHUNK_CAP = 0: epX (date), ...`** is a failure line, so the nightly
+  ends as a failure whenever the cap holds an episode back. While the cap is
+  `0` this names more than rules-stale episodes: an episode with a transcript
+  and **zero records** also plans `RECHUNK` (a new episode whose first Chroma
+  write failed, or a `TRANSCRIBE` that crashed after its delete). Such an
+  episode is missing from search and nothing rewrites it until the cap is
+  raised; before phase 2 it was `EMBED_ONLY` and healed the next night. The
+  remedy is the one-episode trial (plan Task 7, `rechunk_trial.py`) and then
+  the cap raise. Code and tests: `corpus/planning.py::cap_rechunk`,
+  `tests/test_planning.py`.
+- **`identity-maps/`** is a folder on the transcripts volume holding
+  `<transcript stem>.json` files. One is written when a `RECHUNK`'s
+  `corpus/rechunk.py::rechunk_write` save condition holds (read it there),
+  and `rechunk_trial.py --apply` writes one for its episode. It records
   cluster to person, the transcript's sha256 and the `IDENTITY_VERSION` it was
   made under. It is written, and the volume committed, before the delete, so a
   crash after the delete does not lose the names. Code and tests:
   `corpus/identity_map.py`, `corpus/rechunk.py`, `tests/test_identity_map.py`.
   It is not written on `TRANSCRIBE`, because a re-transcribe changes what the
   cluster labels mean.
+  A saved map is checked against the transcript and `IDENTITY_VERSION`, not
+  against later edits to the records. **A manual `speaker_id` correction made
+  at the same `IDENTITY_VERSION`** (for example with `backfill_speaker_id.py`)
+  is not reflected in an existing map, and a later repair would apply the
+  older map. Any such correction must bump `IDENTITY_RULES_VERSION` or delete
+  that episode's file in `identity-maps/`.
 - **`Repaired from saved map Episode N`** is what the repair prints when it
   used that map instead of audio. The rule for when a saved map is
   usable, and otherwise the repair falls back to audio, is
@@ -375,7 +412,8 @@ shows (and `(0 left)`), and an unchanged `identity backlog 0`. Reason: the
 both shows, and under the old ordering that count included rules-stale
 episodes, so no episode is expected to be rules-stale. This is unmeasured on
 the new code until the first run. A nonzero count means something this page did
-not expect: investigate before the next nightly.
+not expect: investigate before the next nightly. With the cap at `0` a nonzero
+count also prints `RECHUNK HELD` and fails the run (see above).
 
 ## Pinning images
 
