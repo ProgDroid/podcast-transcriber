@@ -1,5 +1,7 @@
 import math
 
+import pytest
+
 from corpus.store import BATCH, batched, episode_where, paged_get_ids
 from corpus.writing import upsert_then_prune
 
@@ -356,8 +358,6 @@ def test_prune_by_guid_never_crosses_a_show_boundary(collection):
 
 # --- stale speaker_id across a re-transcribe --------------------------------
 #
-# Reported PLAUSIBLE by the whole-branch review; this test settles it.
-#
 # upsert_then_prune writes POSITIONAL ids (chunk_id(prefix, i)) and Chroma
 # MERGES metadata. stamp_chunks writes speaker_id only for matched clusters
 # and cannot remove one. So if an episode that already carries speaker_id is
@@ -366,44 +366,286 @@ def test_prune_by_guid_never_crosses_a_show_boundary(collection):
 # chunk i keeps the PREVIOUS run's speaker_id. A chunk whose speaker is now
 # SPEAKER_02 can carry a name assigned when cluster 2 was somebody else, and
 # display_speaker prefers speaker_id, so a reader sees a confident wrong name.
+# `replace_identity=True` (spec §3.4) deletes the episode's records before the
+# upsert, which is the only way to clear a key.
 
 
-def test_a_stale_speaker_id_survives_a_re_transcribe(collection):
-    """CONFIRMS the exposure. This is documentation of real behaviour."""
-    from corpus.writing import upsert_then_prune
+def _rewrite(collection, chunks, *, replace_identity, guid=None, **kw):
+    """Write `chunks` at SHOW/EP/DATE, as a re-transcribe or re-embed would."""
+    return upsert_then_prune(
+        collection,
+        chunks,
+        _embeddings(len(chunks)),
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        episode_guid=guid,
+        replace_identity=replace_identity,
+        **kw,
+    )
 
-    args = {
-        "show": "A Show",
-        "episode_number": "1",
-        "date_str": "2026-01-01",
-        "episode_guid": None,
-    }
 
-    first = [
-        {
-            "text": "[SPEAKER_01] first run",
-            "metadata": {"speaker": "SPEAKER_01", "speaker_id": "Marko Papic"},
-        }
-    ]
-    upsert_then_prune(collection, first, [[0.1]], **args)
+def _named(n, speaker, speaker_id=None, **extra):
+    """Real episode-shaped chunks (show/episode_number/date in metadata, so
+    `episode_where` finds them), optionally stamped with a speaker_id. Records
+    without those keys would give the delete an empty set and a test would
+    fail, or pass, for the wrong reason."""
+    chunks = _chunks(n, speaker=speaker)
+    for c in chunks:
+        if speaker_id is not None:
+            c["metadata"]["speaker_id"] = speaker_id
+        c["metadata"].update(extra)
+    return chunks
 
-    # Second run: diarisation renumbered, and this cluster matched NOBODY, so
-    # stamp_chunks writes no speaker_id at all for it.
-    second = [
-        {"text": "[SPEAKER_02] second run", "metadata": {"speaker": "SPEAKER_02"}}
-    ]
-    upsert_then_prune(collection, second, [[0.2]], **args)
 
-    # No where-filter: the fixture metadata carries no `show` key, so
-    # filtering on one returns an empty result that would read as a passing
-    # test rather than a broken query.
-    stored = collection.get(include=["metadatas"])
-    assert len(stored["metadatas"]) == 1, stored
-    meta = stored["metadatas"][0]
+def _stored_metadatas(collection):
+    ids = paged_get_ids(collection, episode_where(SHOW, EP, DATE))
+    return collection.get(ids=ids, include=["metadatas"])["metadatas"]
 
+
+def test_a_stale_speaker_id_is_cleared_by_a_re_transcribe(collection):
+    # The first run named cluster SPEAKER_01. The re-transcribe renumbered
+    # it to SPEAKER_02, which matched NOBODY, so the new chunk carries no
+    # speaker_id at all. Only deleting the record can remove the old name.
+    _rewrite(
+        collection,
+        _named(1, "SPEAKER_01", speaker_id="Marko Papic"),
+        replace_identity=False,
+    )
+    _rewrite(collection, _named(1, "SPEAKER_02"), replace_identity=True)
+
+    stored = _stored_metadatas(collection)
+    assert len(stored) == 1, stored
+    meta = stored[0]
     assert meta["speaker"] == "SPEAKER_02", "the cluster label did update"
-    assert meta.get("speaker_id") == "Marko Papic", (
-        "EXPOSURE CONFIRMED: the previous run's speaker_id survived onto a "
-        "renumbered cluster. Chroma merges metadata and a key cannot be "
-        "removed by writing; only deleting the record clears it."
+    assert "speaker_id" not in meta, meta
+
+
+def test_without_replace_identity_a_backfilled_speaker_id_survives_a_re_embed(
+    collection,
+):
+    # EMBED_ONLY relies on the merge: a re-embed must not drop a speaker_id
+    # an earlier identification wrote. Pins that the delete is opt-in and
+    # never global.
+    _rewrite(
+        collection,
+        _named(1, "SPEAKER_01", speaker_id="Marko Papic"),
+        replace_identity=False,
+    )
+    result = _rewrite(collection, _named(1, "SPEAKER_01"), replace_identity=False)
+
+    assert result["deleted"] == 0
+    stored = _stored_metadatas(collection)
+    assert len(stored) == 1, stored
+    assert stored[0].get("speaker_id") == "Marko Papic"
+
+
+def test_replace_identity_deletes_ids_about_to_be_rewritten(collection):
+    # The delete set must INCLUDE the incoming ids. `to_prune` excludes them,
+    # and those are exactly the records carrying the stale stamp.
+    _rewrite(collection, _named(3, "SPEAKER_00", stale="yes"), replace_identity=False)
+    _rewrite(collection, _named(3, "SPEAKER_00"), replace_identity=True)
+
+    stored = _stored_metadatas(collection)
+    assert stored, "the rewrite must have landed"
+    assert all("stale" not in meta for meta in stored), stored
+
+
+def test_replace_identity_deletes_through_the_guid_arm(collection):
+    # The delete set is the UNION of both arms. The old set sits at another
+    # triple (a backfilled episode number) and only its guid reaches it, so
+    # the delete must count it rather than leave it to the prune.
+    _write_triple(collection, SHOW, "Unknown", DATE, 20, guid="guid-xyz")
+    result = _rewrite(
+        collection,
+        _chunks(20, guid="guid-xyz"),
+        replace_identity=True,
+        guid="guid-xyz",
+    )
+    assert result["deleted"] == 20
+    assert result["pruned"] == 0
+    assert len(paged_get_ids(collection, episode_where(SHOW, "Unknown", DATE))) == 0
+    assert len(paged_get_ids(collection, episode_where(SHOW, EP, DATE))) == 20
+
+
+def test_replace_identity_never_deletes_the_book_at_its_own_triple(collection):
+    # As test_a_write_at_the_books_own_triple_never_prunes_the_book, through
+    # the delete: every book record is in the triple arm's `existing`.
+    book_ids, book_documents = _seed_book(collection, 191)
+    result = upsert_then_prune(
+        collection,
+        _chunks_for(BOOK_SHOW, BOOK_EP, BOOK_DATE, 1),
+        _embeddings(1),
+        show=BOOK_SHOW,
+        episode_number=BOOK_EP,
+        date_str=BOOK_DATE,
+        episode_guid=None,
+        replace_identity=True,
+    )
+    assert result["deleted"] == 0
+    assert result["pruned"] == 0
+    stored = collection.get(ids=book_ids, include=["documents"])
+    assert stored["ids"] == book_ids
+    assert stored["documents"] == book_documents
+
+
+def test_replace_identity_never_deletes_a_book_reached_only_via_guid(collection):
+    # As test_prune_never_strands_a_non_episode_record_reached_only_via_guid,
+    # through the delete.
+    non_episode_id = "some-other-source-record-0"
+    collection.upsert(
+        ids=[non_episode_id],
+        documents=["not an episode"],
+        metadatas=[
+            {
+                "source": "book",
+                "show": SHOW,
+                "episode_number": "other",
+                "date": "1999-01-01",
+                "episode_guid": "shared-guid",
+            }
+        ],
+    )
+    # Stored episode records too, so the delete set is non-empty and the
+    # delete really runs alongside the book.
+    _write(collection, 5, guid="shared-guid")
+    result = _rewrite(
+        collection,
+        _chunks(5, guid="shared-guid"),
+        replace_identity=True,
+        guid="shared-guid",
+    )
+    assert result["deleted"] == 5
+    stored = collection.get(ids=[non_episode_id], include=["documents"])
+    assert stored["documents"] == ["not an episode"]
+
+
+def test_replace_identity_never_crosses_a_show_boundary_on_the_guid_arm(collection):
+    # As test_prune_by_guid_never_crosses_a_show_boundary, through the delete.
+    other_show = "The Jacob Shapiro Podcast"
+    _write_triple(collection, other_show, "1", "2020-01-01", 30, guid="shared-guid")
+    _write_triple(collection, SHOW, EP, DATE, 25, guid="shared-guid")
+    result = _rewrite(
+        collection,
+        _chunks(25, guid="shared-guid"),
+        replace_identity=True,
+        guid="shared-guid",
+    )
+    assert result["deleted"] == 25
+    assert (
+        len(paged_get_ids(collection, episode_where(other_show, "1", "2020-01-01")))
+        == 30
+    )
+    assert len(paged_get_ids(collection, episode_where(SHOW, EP, DATE))) == 25
+
+
+def test_before_delete_runs_before_the_first_delete(collection):
+    _write(collection, 3)
+    log = []
+    real_delete = collection.delete
+
+    def logging_delete(*args, **kwargs):
+        log.append("delete")
+        return real_delete(*args, **kwargs)
+
+    collection.delete = logging_delete
+    _rewrite(
+        collection,
+        _chunks(3),
+        replace_identity=True,
+        before_delete=lambda: log.append("map"),
+    )
+    assert log[0] == "map", log
+    assert "delete" in log
+    assert log.count("map") == 1, log
+
+
+def test_before_delete_is_not_called_when_nothing_is_stored(collection):
+    log = []
+    result = _rewrite(
+        collection,
+        _chunks(3),
+        replace_identity=True,
+        before_delete=lambda: log.append("map"),
+    )
+    assert log == []
+    assert result["deleted"] == 0
+    assert len(paged_get_ids(collection, episode_where(SHOW, EP, DATE))) == 3
+
+
+def test_before_delete_is_not_called_without_replace_identity(collection):
+    _write(collection, 3)
+    log = []
+    _rewrite(
+        collection,
+        _chunks(3),
+        replace_identity=False,
+        before_delete=lambda: log.append("map"),
+    )
+    assert log == []
+
+
+def test_a_failing_before_delete_stops_the_delete(collection):
+    # If persisting the map fails, the delete must not run: deleting with no
+    # map saved is the permanent identity loss spec Part 6 guards against.
+    _rewrite(
+        collection,
+        _named(3, "SPEAKER_01", speaker_id="Marko Papic"),
+        replace_identity=False,
+    )
+
+    def failing_map_write():
+        raise OSError("volume unavailable")
+
+    with pytest.raises(OSError):
+        _rewrite(
+            collection,
+            _named(3, "SPEAKER_02"),
+            replace_identity=True,
+            before_delete=failing_map_write,
+        )
+    stored = _stored_metadatas(collection)
+    assert len(stored) == 3
+    assert all(m.get("speaker_id") == "Marko Papic" for m in stored), stored
+
+
+def test_replace_identity_deletes_are_batched_at_the_store_batch_size(collection):
+    _write(collection, 431)
+    collection.calls.clear()
+    result = _rewrite(collection, _chunks(431), replace_identity=True)
+    assert result["deleted"] == 431
+
+    delete_calls = [n for kind, n in collection.calls if kind == "delete"]
+    assert delete_calls
+    assert max(delete_calls) <= BATCH
+    assert len(delete_calls) == math.ceil(431 / BATCH)
+
+
+def test_deleted_is_reported(collection):
+    _write(collection, 3)
+    result = _rewrite(collection, _chunks(3), replace_identity=True)
+    assert result["deleted"] == 3
+    assert result["written"] == 3
+
+
+def test_a_crash_after_the_delete_leaves_zero_records(collection):
+    # Spec Part 6's window: the delete landed, the upsert did not. Zero
+    # records is the state the planner must route to RECHUNK.
+    from corpus.completeness import plan_episode
+    from corpus.planning import Action
+
+    _write(collection, 3)
+    result = _rewrite(collection, _chunks(3), replace_identity=True, _skip_upsert=True)
+    assert result["deleted"] == 3
+    assert paged_get_ids(collection, episode_where(SHOW, EP, DATE)) == []
+    transcript = "# Geopolitical Cousins - Episode 73\n\n[SPEAKER_00] 1.0s - One.\n"
+    assert (
+        plan_episode(
+            collection,
+            show=SHOW,
+            episode_number=EP,
+            date_str=DATE,
+            transcript_text=transcript,
+        )
+        is Action.RECHUNK
     )

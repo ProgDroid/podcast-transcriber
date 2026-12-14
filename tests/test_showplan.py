@@ -127,8 +127,11 @@ def test_one_episode_failing_does_not_abort_the_show(collection):
         log=lambda _msg: None,
     )
 
-    # 73 and 75 were still planned; only 74 was lost.
-    assert [e["episode_number"] for e in plan.to_embed] == ["73", "75"]
+    # 73 and 75 were still planned; only 74 was lost. 73 has no records, so
+    # its stored rules version is absent and it plans as RECHUNK (a delete of
+    # nothing, then the write); 75 is torn under current rules: EMBED_ONLY.
+    assert [e["episode_number"] for e in plan.to_rechunk] == ["73"]
+    assert [e["episode_number"] for e in plan.to_embed] == ["75"]
     assert len(plan.failures) == 1
     assert "ep74" in plan.failures[0]
     assert "volume read failed" in plan.failures[0]
@@ -250,3 +253,27 @@ def test_the_three_buckets_are_filled_in_one_pass(collection):
     assert [e["episode_number"] for e in plan.to_transcribe] == ["75"]
     assert [e["episode_number"] for e in plan.to_identify] == ["76"]
     assert plan.failures == []
+
+
+def test_rechunk_lands_in_to_rechunk_not_to_embed(collection):
+    # A complete episode stored under an older rules version needs its chunk
+    # boundaries moved, which is a delete-then-write, not an in-place embed.
+    # 74 is torn under the CURRENT rules and must stay in to_embed, so the
+    # two lists are told apart by the same pass.
+    _seed(collection, "73", "2026-07-29", 2, n_chunks=2, rules_version="0")
+    _seed(collection, "74", "2026-07-31", 1, n_chunks=2)
+    episodes = [_episode("73", "2026-07-29"), _episode("74", "2026-07-31")]
+    plan = _plan(collection, episodes, {"73": TRANSCRIPT, "74": TRANSCRIPT})
+
+    assert [e["episode_number"] for e in plan.to_rechunk] == ["73"]
+    assert [e["episode_number"] for e in plan.to_embed] == ["74"]
+    assert plan.to_transcribe == [] and plan.to_identify == []
+
+
+def test_has_work_is_true_for_a_rechunk_only_plan(collection):
+    _seed(collection, "73", "2026-07-29", 2, n_chunks=2, rules_version="0")
+    plan = _plan(collection, [_episode("73", "2026-07-29")], {"73": TRANSCRIPT})
+
+    assert plan.has_work
+    assert plan.to_embed == [] and plan.to_transcribe == [] and plan.to_identify == []
+    assert len(plan.to_rechunk) == 1

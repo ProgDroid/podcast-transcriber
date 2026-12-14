@@ -385,8 +385,17 @@ def test_no_chunks_at_all_returns_zero_rather_than_raising():
 # hold the mapping, so it is carried forward rather than re-earned from audio.
 
 
-def _stored(speaker: str, person: str | None = None, **extra) -> dict:
+def _stored(
+    speaker: str,
+    person: str | None = None,
+    identity_version: str | None = "1@1",
+    **extra,
+) -> dict:
+    # Default "1@1" is the version these tests pass to carry_identity: only
+    # records identification ran on contribute to the map. `None` omits the key.
     meta = {"speaker": speaker}
+    if identity_version is not None:
+        meta["identity_version"] = identity_version
     if person is not None:
         meta["speaker_id"] = person
     meta.update(extra)
@@ -664,53 +673,17 @@ def test_the_reports_are_ordered_so_two_runs_read_the_same():
     assert unmapped == ["SPEAKER_02", "SPEAKER_05", "SPEAKER_09"]
 
 
-# --- the phase-1 guard ------------------------------------------------------
+# --- a withheld version ------------------------------------------------------
 #
-# Phase 1 is NOT purely additive. `stamp_chunks` runs on the TRANSCRIBE path,
-# which in phase 1 has no delete, so a re-transcribe would write
-# `identity_version` onto records still carrying positionally-stale
-# `speaker_id`s -- CERTIFYING them. Today such an episode is merely wrong;
-# certified it is wrong AND retired from IDENTIFY_ONLY permanently, and phase
-# 2 ships no rescan.
-
-
-def test_an_episode_with_no_stored_records_is_not_guarded():
-    from corpus.identify import has_stored_identity
-
-    assert has_stored_identity([]) is False
-
-
-def test_stored_records_with_no_names_are_not_guarded():
-    # The ordinary first transcription, and the ordinary unmatched episode.
-    # Guarding here would withhold the version from every new episode and
-    # queue the whole corpus for audio repair.
-    from corpus.identify import has_stored_identity
-
-    assert has_stored_identity([_stored("SPEAKER_00"), _stored("SPEAKER_01")]) is False
-
-
-def test_one_stored_name_is_enough_to_guard():
-    # ANY surviving name means the merge can carry a positional stamp across
-    # the new boundaries. One is enough, because the guard's job is to refuse
-    # to certify, not to measure how wrong the episode is.
-    from corpus.identify import has_stored_identity
-
-    assert has_stored_identity([_stored("SPEAKER_00"), _stored("SPEAKER_01", "Bob")])
-
-
-def test_an_empty_string_name_is_not_a_name():
-    # Chroma cannot store None, so an emptied field comes back as "". Treating
-    # it as a name would guard every episode a repair had ever cleared.
-    from corpus.identify import has_stored_identity
-
-    assert has_stored_identity([_stored("SPEAKER_00", "")]) is False
+# `stamp_chunks(identity_version=None)` writes names and withholds the
+# version. Its phase-1 caller, the TRANSCRIBE guard, was retired in phase 2
+# when that path gained its delete; the contract is kept and pinned here.
 
 
 def test_a_withheld_version_still_writes_this_runs_correct_names():
-    # The guarded TRANSCRIBE path. The names computed THIS run are correct for
-    # THIS run's chunks -- it is the surviving OLD records that carry stale
-    # stamps, and only the certification is unsafe. Refusing to write the
-    # names too would throw away work that is right.
+    # The names computed THIS run are correct for THIS run's chunks; only the
+    # certification is withheld. Refusing to write the names too would throw
+    # away work that is right.
     from corpus.identify import stamp_chunks
 
     chunks = [_chunk("SPEAKER_00"), _chunk("SPEAKER_01")]
@@ -728,8 +701,7 @@ def test_a_withheld_version_still_writes_this_runs_correct_names():
 # upload_book.py's 191 records can share an episode's triple or guid by
 # construction, and the write path already refuses to prune them. A read that
 # builds the identity map has the same obligation: a book record in the map
-# would attach a name to a label it never spoke, and one in the guard would
-# withhold the version from an episode that had nothing wrong with it.
+# would attach a name to a label it never spoke.
 
 
 def test_a_book_record_never_enters_the_map():
@@ -764,7 +736,21 @@ def test_a_record_declaring_itself_a_podcast_is_still_an_episode():
     assert (stamped, unmapped) == (1, [])
 
 
-def test_a_book_record_does_not_trip_the_phase_1_guard():
-    from corpus.identify import has_stored_identity
+def test_carry_refuses_an_episode_that_was_never_identified():
+    # Stored records with no identity_version and no speaker_id say nothing
+    # about their clusters: identification never ran. Counting them would turn
+    # "never identified" into "nobody matched" and certify the episode bare.
+    from corpus.identify import carry_identity
 
-    assert has_stored_identity([_stored("SPEAKER_00", "Alice", source="book")]) is False
+    stored = [
+        _stored("SPEAKER_00", identity_version=None),
+        _stored("SPEAKER_01", identity_version=None),
+    ]
+    chunks = [_chunk("SPEAKER_00"), _chunk("SPEAKER_01")]
+
+    stamped, refused, unmapped = carry_identity(stored, chunks, identity_version="1@1")
+
+    assert stamped == 0
+    assert refused == []
+    assert unmapped == ["SPEAKER_00", "SPEAKER_01"]
+    assert all("identity_version" not in c["metadata"] for c in chunks)

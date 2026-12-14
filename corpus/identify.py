@@ -27,10 +27,11 @@ the second is the expected state for 27% of clusters. The caller decides.
 
 from __future__ import annotations
 
-from typing import NamedTuple, TypeGuard
+from typing import NamedTuple
 
 from corpus.embedding import cluster_crop_plan, weighted_centroid
 from corpus.enrolment import assign
+from corpus.identity_map import _is_cluster, build_identity_map
 from corpus.remap import is_non_episode
 from corpus.speakers import CLIP_MIN_TURN_S, GAP_CAP_S, merge_turns
 
@@ -164,21 +165,15 @@ def stamp_chunks(
     exception both skip this call entirely, so the episode is stored unstamped
     and the planner queues it for IDENTIFY_ONLY.
 
-    KNOWN EXPOSURE, confirmed by
-    `tests/test_write_path.py::test_a_stale_speaker_id_survives_a_re_transcribe`,
-    and fixed in PHASE 2 of
-    `docs/superpowers/specs/2026-09-05-identity-lifecycle-design.md`, not here.
     This function can ADD a `speaker_id` and can never REMOVE one. Chroma
     merges metadata and `corpus/writing.py` writes POSITIONAL chunk ids, so a
-    write that moves a chunk boundary leaves chunk i carrying the PREVIOUS
-    run's `speaker_id`. The cure is deleting the episode's records before
-    writing, which is a write-path decision (`upsert_then_prune` upserts first
-    on purpose, so a crash leaves MORE data rather than less).
-
-    Until that lands, the caller on the TRANSCRIBE path must not stamp the
-    version over records that already carry a `speaker_id` -- doing so would
-    CERTIFY positionally-stale names and retire the episode from repair. See
-    the phase-1 guard in `transcribe.py`.
+    write that moves a chunk boundary would leave chunk i carrying the
+    PREVIOUS run's `speaker_id`. Phase 2 clears that at the write, not here:
+    the TRANSCRIBE and RECHUNK paths call `upsert_then_prune` with
+    `replace_identity=True`, which deletes the episode's records first (see
+    `tests/test_write_path.py`). The EMBED_ONLY path keeps the merge and does
+    not move chunk boundaries. A caller that stamps over records it did not
+    first delete would again be certifying whatever names those records carry.
     """
     stamped = 0
     for chunk in chunks:
@@ -187,10 +182,9 @@ def stamp_chunks(
             chunk["metadata"]["speaker_id"] = person
             stamped += 1
 
-    # None WITHHOLDS the version while still writing this run's names --
-    # the phase-1 TRANSCRIBE guard. The names computed this run are
-    # correct for this run's chunks; it is the surviving OLD records that
-    # carry stale stamps, so only the certification is unsafe.
+    # None WITHHOLDS the version while still writing this run's names. Its
+    # one caller, the phase-1 TRANSCRIBE guard, was retired in phase 2 when
+    # that path gained its delete; no production caller passes None today.
     if identity_version is None:
         return stamped
 
@@ -200,26 +194,6 @@ def stamp_chunks(
     for chunk in chunks:
         chunk["metadata"]["identity_version"] = identity_version
     return stamped
-
-
-def _is_cluster(label: object) -> TypeGuard[str]:
-    """Is this label a diarisation cluster, as opposed to `UNKNOWN`?
-
-    `corpus/chunking.py` substitutes the literal `UNKNOWN` for a segment
-    carrying no speaker, and 53 of the 439 transcripts hold such a bucket
-    (measured 2026-09-05). That bucket is audio belonging to nobody in
-    particular, and naming it would be the silent over-merge this line of work
-    treats as the error that matters most.
-
-    `corpus/embedding.py::cluster_crop_plan` already filters to this same
-    prefix, so `UNKNOWN` never reaches `assign` and never acquires a
-    `speaker_id` in the first place. THE GUARANTEE IS REAL BUT INHERITED FROM
-    ANOTHER MODULE: `carry_identity` reads stored records rather than
-    `identify_clusters`' output, so it must not depend on a filter three
-    modules away staying where it is. It applies the rule itself, here, where
-    a reader of this file meets it.
-    """
-    return isinstance(label, str) and label.startswith("SPEAKER_")
 
 
 def carry_identity(
@@ -245,6 +219,13 @@ def carry_identity(
     ATTEMPT, not outcome. Keying it only on named clusters cannot work,
     because 27% of clusters legitimately match nobody and a label with no name
     would then be indistinguishable from a label that has gone missing.
+
+    ONLY RECORDS CARRYING THE PASSED `identity_version` CONTRIBUTE. A stored
+    record where identification never ran says nothing about its cluster;
+    counting it would turn "never identified" into "nobody matched" and
+    certify the episode with no names. Such an episode comes back with every
+    incoming label unmapped and falls to audio. The build lives in
+    `corpus/identity_map.py`, shared with the persisted map.
 
     Within one label, PRESENT BEATS ABSENT. That is the ordinary shape of a
     torn episode's repair, where the records written before identification ran
@@ -293,26 +274,7 @@ def carry_identity(
     same nightly line; set iteration order would make an unchanged backlog
     look like a changing one.
     """
-    mapping: dict[str, str | None] = {}
-    conflicting: set[str] = set()
-
-    for meta in stored:
-        if is_non_episode(meta):
-            continue
-        label = meta.get("speaker")
-        if not _is_cluster(label):
-            continue
-        person = meta.get("speaker_id")
-        if label not in mapping:
-            mapping[label] = person
-            continue
-        current = mapping[label]
-        if person is None or person == current:
-            continue
-        if current is None:
-            mapping[label] = person  # present beats absent
-            continue
-        conflicting.add(label)
+    mapping, refused = build_identity_map(stored, identity_version=identity_version)
 
     incoming = {
         chunk["metadata"].get("speaker")
@@ -320,7 +282,6 @@ def carry_identity(
         if _is_cluster(chunk["metadata"].get("speaker"))
     }
     unmapped = sorted(incoming - set(mapping))
-    refused = sorted(conflicting)
 
     if refused or unmapped:
         return 0, refused, unmapped
@@ -335,29 +296,6 @@ def carry_identity(
             stamped += 1
         meta["identity_version"] = identity_version
     return stamped, refused, unmapped
-
-
-def has_stored_identity(stored: list[dict]) -> bool:
-    """Does this episode already carry a name that a merge could preserve?
-
-    THE PHASE-1 GUARD'S PREDICATE. `stamp_chunks` runs on the TRANSCRIBE path,
-    which until phase 2 lands has no delete before its write. Chroma merges
-    metadata and the chunk ids are positional, so a re-transcribe leaves
-    chunk i holding the PREVIOUS run's `speaker_id` while the new diarisation
-    has renumbered the clusters. Writing `identity_version` over that state
-    would certify the stale names and retire the episode from IDENTIFY_ONLY
-    permanently -- and phase 2 ships no rescan, so the only recovery would be
-    an archive-wide IDENTITY_RULES_VERSION bump.
-
-    So: any surviving name at all means withhold the version and report.
-    Loud and unresolved beats silent and certified. ONE is enough -- the job
-    is to refuse to certify, not to measure how wrong the episode is.
-
-    An empty string is not a name. Chroma cannot store None, so a field a
-    repair has cleared comes back as `""`, and reading that as a name would
-    guard every episode that was ever cleared.
-    """
-    return any(meta.get("speaker_id") for meta in stored if not is_non_episode(meta))
 
 
 class RepairPlan(NamedTuple):

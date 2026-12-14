@@ -123,10 +123,10 @@ counts, never on `speaker_id` presence.
 
 ---
 
-## 4. Known exposure, not fixed
+## 4. Known exposure, fixed by phase 2 (once deployed)
 
-**A stale `speaker_id` survives a re-transcribe.** Confirmed by
-`tests/test_write_path.py::test_a_stale_speaker_id_survives_a_re_transcribe`.
+**A stale `speaker_id` survived a re-transcribe.** Now pinned the other way
+by `tests/test_write_path.py::test_a_stale_speaker_id_is_cleared_by_a_re_transcribe`.
 `corpus/writing.py` writes positional chunk ids and Chroma merges metadata,
 so re-transcribing an already-identified episode renumbers the diarisation
 clusters while chunk *i* keeps the previous run's value — a chunk labelled
@@ -136,7 +136,14 @@ episode's records before writing, and `upsert_then_prune` upserts first *on
 purpose* so a crash mid-write leaves more data rather than less. Reversing
 that is a write-path decision with its own failure modes.
 
-> **STILL OPEN, and now designed.** Phase 2 of
+> **RESOLVED (once deployed)** by phase 2 of
+> [the identity lifecycle design](superpowers/specs/2026-09-05-identity-lifecycle-design.md),
+> implemented on branch `identity-phase-2` and not yet deployed as of
+> 2026-12-14. `TRANSCRIBE` and `RECHUNK` delete an episode's records before
+> writing, so a stale name cannot survive on a moved chunk boundary. Until
+> the deploy, the phase-1 guard is what is live.
+>
+> History. Designed before it was built: phase 2 of
 > [the identity lifecycle design](superpowers/specs/2026-09-05-identity-lifecycle-design.md)
 > fixes it with `replace_identity` -- a delete before the upsert on the two
 > paths that move chunk boundaries. Two things this entry got wrong, both
@@ -146,9 +153,11 @@ that is a write-path decision with its own failure modes.
 > delete is only affordable **because** phase 1's repair path now exists to
 > re-earn a cleared name.
 >
-> Until phase 2 lands, `transcribe.py` withholds `identity_version` from
-> any episode whose stored records already carry a name, so a stale stamp
-> can be wrong but can never be **certified**. See `docs/operations.md`.
+> Update 2026-12-14: phase 2 is implemented on branch `identity-phase-2`
+> and not yet deployed. Once it is, the delete on `TRANSCRIBE` and `RECHUNK`
+> clears stale names and the phase-1 guard (which withheld `identity_version`
+> from an episode whose stored records already carried a name) is gone.
+> Until then the guard is what is live. See `docs/operations.md`.
 
 ---
 

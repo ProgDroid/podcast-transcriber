@@ -33,13 +33,17 @@ from corpus.planning import Action
 class ShowPlan:
     """The work a show needs, split by what kind of container can do it.
 
-    The three lists are three different containers, not three labels on
+    The four lists are four different kinds of work, not four labels on
     one: an identity repair needs the audio and the enrolment and needs
     neither whisper nor the sentence transformer, so folding it into
     `to_embed` would re-chunk a complete episode and still leave it
-    unidentified.
+    unidentified. `to_rechunk` is likewise separate from `to_embed`: the
+    worker must know per episode whether to delete first, and carrying that
+    as a dict key on the feed's episode would smuggle a decision through
+    data. A separate list carries it by position and gives RECHUNK_CAP a
+    list to cap.
 
-    All three carry the feed's own episode dicts
+    All four carry the feed's own episode dicts
     unchanged, because they cross a process boundary to the GPU worker and
     anything richer would have to survive serialisation for no gain. Ordering
     is the feed's ordering, preserved.
@@ -47,12 +51,15 @@ class ShowPlan:
 
     to_transcribe: list[dict] = field(default_factory=list)
     to_embed: list[dict] = field(default_factory=list)
+    to_rechunk: list[dict] = field(default_factory=list)
     to_identify: list[dict] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
 
     @property
     def has_work(self) -> bool:
-        return bool(self.to_transcribe or self.to_embed or self.to_identify)
+        return bool(
+            self.to_transcribe or self.to_embed or self.to_rechunk or self.to_identify
+        )
 
 
 def plan_show(
@@ -109,6 +116,8 @@ def plan_show(
             plan.to_transcribe.append(episode)
         elif action is Action.EMBED_ONLY:
             plan.to_embed.append(episode)
+        elif action is Action.RECHUNK:
+            plan.to_rechunk.append(episode)
         elif action is Action.IDENTIFY_ONLY:
             plan.to_identify.append(episode)
         elif action is Action.SKIP:

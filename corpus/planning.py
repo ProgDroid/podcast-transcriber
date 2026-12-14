@@ -14,11 +14,20 @@ from corpus.identity import IDENTITY_VERSION, RULES_VERSION
 #
 # Deliberately a constant and not an env var: a bandwidth bound changeable in
 # the Modal dashboard with no code diff is the shape `resolve_collection_name`
-# exists to refuse. Ships at 0 so the planner classifies and reports against
-# production for one night with no bandwidth spent; raised by a one-line
-# follow-up commit once the first night's counts match Part 5's
-# pre-registration.
+# exists to refuse. It shipped at 0 so the planner classified and reported
+# against production for a night with no bandwidth spent, and was raised to 25
+# by a one-line commit (fad0d0f, 2026-12-14) after the landing order's step 3
+# confirmed the counts matched Part 5's pre-registration.
 IDENTITY_REPAIR_CAP = 25
+
+# How many episodes one run may RECHUNK, per show.
+#
+# A constant for the same reason as IDENTITY_REPAIR_CAP. RECHUNK deletes an
+# episode's records before rewriting them, so its justification is blast
+# radius alone (spec 3.8): the cap bounds how much a wrong delete can cost.
+# Ships at 0 so the planner classifies and reports for a night while deleting
+# nothing; raised to 25 by its own commit after a single-episode trial.
+RECHUNK_CAP = 0
 
 # Above this many TRANSCRIBEs in one show's plan, the plan is refused.
 #
@@ -36,6 +45,7 @@ TRANSCRIBE_ANOMALY_THRESHOLD = 10
 class Action(StrEnum):
     TRANSCRIBE = "TRANSCRIBE"
     EMBED_ONLY = "EMBED_ONLY"
+    RECHUNK = "RECHUNK"
     IDENTIFY_ONLY = "IDENTIFY_ONLY"
     SKIP = "SKIP"
     EXCLUDE = "EXCLUDE"
@@ -66,6 +76,12 @@ def decide_action(
     Measured: 0 of 438 transcripts currently parse to zero chunks, but a total
     state machine is not the same as one no current input breaks.
 
+    The rules check comes BEFORE the completeness check. An episode that is
+    both torn and rules-stale needs the stronger action: its surviving
+    records carry boundaries and speaker ids from the old rules, so an
+    in-place embed would mix generations. RECHUNK deletes and rewrites;
+    EMBED_ONLY only fills gaps.
+
     IDENTIFY_ONLY is placed LAST, after both chunk checks. Identity is derived
     from chunks, so chunks settle first: repairing identity over an episode
     that is torn or rules-stale stamps a chunk set that is about to be
@@ -82,9 +98,9 @@ def decide_action(
         return Action.TRANSCRIBE
     if not parses_to_chunks:
         return Action.UNPARSEABLE
-    if not complete_in_chroma:
-        return Action.EMBED_ONLY
     if stored_rules_version != RULES_VERSION:
+        return Action.RECHUNK
+    if not complete_in_chroma:
         return Action.EMBED_ONLY
     if stored_identity_version != IDENTITY_VERSION:
         return Action.IDENTIFY_ONLY
@@ -103,6 +119,33 @@ def cap_work(episodes: list[dict], cap: int) -> tuple[list[dict], int]:
     if cap <= 0:
         return [], len(episodes)
     return list(episodes[:cap]), max(0, len(episodes) - cap)
+
+
+def cap_rechunk(
+    show: str, episodes: list[dict], cap: int
+) -> tuple[list[dict], int, str | None]:
+    """`cap_work` for RECHUNK, plus a failure line when the cap holds any back.
+
+    While `RECHUNK_CAP` is 0, an episode with a transcript and zero records
+    plans RECHUNK -- a new episode whose first Chroma write failed, or a
+    TRANSCRIBE that crashed after its delete -- and nothing rewrites it. A
+    count alone (`(1 left)`) is loud on the night it fails and quiet every
+    night after, so the held episodes are named, in the plan's order, as a
+    failure the caller adds to the show's verdict.
+    """
+    todo, left = cap_work(episodes, cap)
+    if left == 0:
+        return todo, left, None
+    held = ", ".join(
+        f"ep{e['episode_number']} ({e['date']})" for e in episodes[len(todo) :]
+    )
+    return (
+        todo,
+        left,
+        f"{show}: {left} episode(s) planned for RECHUNK held by "
+        f"RECHUNK_CAP = {cap}: {held}. They wait for RECHUNK_CAP to be raised "
+        f"(docs/operations.md, phase 2 section).",
+    )
 
 
 def guard_transcribe(
