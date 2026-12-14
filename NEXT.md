@@ -1,14 +1,16 @@
 # NEXT
 
 ## Where we are
-The nightly pipeline is healthy and the corpus lives on self-hosted Chroma on Fly. As of
-2026-12-14 the speaker-identity repair is switched on: the nightly may now fix up to 25 episodes
-per show whose speaker names were never written. Exactly one episode needs it (Jacob Shapiro
-Podcast, episode 403, 10 March 2026), so tonight's run should fix it and then have nothing to do.
+The nightly pipeline is healthy and the corpus lives on self-hosted Chroma on Fly. The
+speaker-identity repair is switched on and has caught up: on 2026-12-14 a manual run fixed the one
+episode missing its speaker names (Jacob Shapiro Podcast, episode 403, 10 March 2026), and every
+show's backlog is now 0. The next piece of speaker work is phase 2 (`viamodal-vap`), designed but
+not built.
 
 ## How to run
 - Tests: `uv run pytest` (443 pass). Lint: `uv run ruff check . && uv run ruff format --check . && uv run mypy`.
-- Deploy the pipeline: `uv run modal deploy transcribe.py` (live version is v11, deployed 2026-12-14 19:36 UTC).
+- Deploy the pipeline: `uv run modal deploy transcribe.py` (live version is v12, deployed 2026-12-14 19:56 UTC).
+- Run the nightly by hand: `uv run python -c "import modal; print(modal.Function.from_name('podcast-transcriber','scheduled_job').spawn().object_id)"`.
 - Open work: `bd ready`.
 
 ## How it behaves
@@ -18,8 +20,8 @@ prints one block per show. The line to watch is `identity backlog N`, which is t
 episodes still missing speaker names.
 
 ## Try this
-- On 15 December, ask a search about episode 403's topic with the speaker filter set to Jacob
-  Shapiro. Before tonight that episode could not match a speaker filter. After tonight it should.
+- Ask a search about episode 403's topic with the speaker filter set to Jacob Shapiro. Before
+  14 December that episode could not match a speaker filter; now it should.
 
 ## Things you might notice
 - The nightly now checks two shows, not three. The Observing Japan Podcast was dropped on
@@ -28,8 +30,8 @@ episodes still missing speaker names.
   in `transcribe.py`.
 
 ## Tell me if
-- You get a failure email from Modal about the 15 December run.
-- A search filtered to Jacob Shapiro still never returns episode 403 after 15 December.
+- You get a failure email from Modal about a nightly run.
+- A search filtered to Jacob Shapiro never returns episode 403.
 
 ## Housekeeping
 - Chroma Cloud stops serving reads on 22 December. Nothing uses it any more, so it can simply expire.
