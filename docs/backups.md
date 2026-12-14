@@ -76,4 +76,38 @@ every Sunday at 10:00 UTC, an hour after the nightly ingest, and keeps the
 newest 4 complete exports. Manifests record `source.backend`:
 `chroma-cloud` for exports up to 2026-11-07, `chroma-selfhosted` after.
 
-Still to do: the first scheduled export, then a restore drill from it.
+**Checked 2026-12-14: the schedule works.** The volume held exactly the
+newest 4 exports, every Sunday at 10:00 UTC from 2026-11-22, all
+`chroma-selfhosted`, `cosine`, dimension 1024, counts rising with the
+nightly: 30,697 / 30,826 / 30,961 / 31,024. The 2026-11-07 Cloud export had
+been pruned, as `--keep 4` intends.
+
+## Restore drill
+
+```bash
+uv run python restore_drill.py <export dir>              # expect DRILL PASSED
+uv run python restore_drill.py <export dir> --sabotage   # control: expect DRILL FAILED
+```
+
+Fetch the three files first (see above). The script's docstring says what
+each check can and cannot see. Run the control too: a drill that cannot fail
+proves nothing.
+
+**Drill 2026-12-14, from `2026-12-13T1000Z` (31,024 records):** restored
+in-process in 110 s. Completeness 31,024/31,024 with nothing extra,
+fidelity 500/500 (document, metadata and vector), self-queries 50/50, top-10
+recall 0.977, distances within 4.8e-7 of `1 - cos`: PASSED. The sabotage
+control (one record deleted, one record's metadata altered) read 1 missing
+and fidelity 498/500: FAILED, as it must.
+
+Two things this drill learned, both in the script:
+
+- **The corpus holds records with identical vectors** (163 groups, 344
+  records): recurring intros, outros and disclaimers, and cross-posted
+  episodes. A self-query on one of them may return its twin first, which is
+  a tie, not a loss. Scored strictly, the first run read 49/50 on exactly
+  that.
+- **Recall measures the index, not the backup.** Chroma's HNSW index is
+  approximate; restored copies read 0.977 to 0.983 top-10 recall with ties
+  counted, where the first drill read 1.000. The floor is 0.95. Completeness
+  and fidelity are the checks that say nothing was lost.
