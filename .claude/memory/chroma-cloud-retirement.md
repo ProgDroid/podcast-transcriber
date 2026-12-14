@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 24cdeabe-8957-4646-96f1-bb20fa34d62f
-  modified: 2026-11-07T18:06:47.703Z
+  modified: 2026-12-14T18:58:18.600Z
 ---
 
 Chroma Cloud is being retired after Chroma agreed to join Replit (announced 2026-10-23, per secondary sources; Chroma's own notice not read). It goes **read-only on 2026-11-22**, which breaks the nightly ingest's writes. It **stops serving reads on 2026-12-22**, which kills `search_podcasts`. Self-hosted OSS Chroma (Apache 2.0) is unaffected.
@@ -22,9 +22,9 @@ Chroma Cloud is being retired after Chroma agreed to join Replit (announced 2026
 
 **The Fly app name is deliberately absent from the repo** (decided 2026-11-07; the repo is public and the name is the hostname). fly.toml has no `app =` line, so pass `-a <app>`; the examples use `<your-app>.fly.dev` and `chroma.example.test`. The three unpushed commits that named it were rewritten (now 7869e73, 55399d8 and 3bfe827), and a check of every patch, message and tree on main found 0 hits. **Never write the name into the repo, docs or this memory folder**, which is committed. Get it from fly-mcp `list_apps` or the `chroma-selfhosted` secret. If the uptime check shows bots anyway, the next step is a randomly named new app.
 
-**Follow-up checks (the agent owns these, not him):**
+**Follow-up checks (the agent owns these, not him):** tracked in Beads since 2026-12-14 as `viamodal-4gd` (backup + restore drill) and `viamodal-3cm` (uptime check); no record either ran before then.
 - After the 2026-11-08 09:00 UTC nightly, the Fly count should rise above 30,483 if new episodes landed.
 - After Sun 2026-11-08 10:00 UTC, the first scheduled backup should appear (`backend: chroma-selfhosted`); then do a restore drill from it.
 - **On or after 2026-11-14:** check the machine's uptime through fly-mcp `list_machine_events`. Refused requests also wake it. Its name is kept out of the repo, but a name can leak in other ways. Measured: it stops about 6.5 min after the last request, so only a hit every ~6 min around the clock would keep it always on (~$3.69/mo, which could push the org past the $5 no-collect line). If it is awake far more than his own use explains, propose an unguessable app name (Fly apps cannot be renamed: new app plus copy).
 
-**How to apply:** treat any Chroma Cloud work as migration work. Options were weighed on 2026-11-07: self-hosted Chroma (reuses `migration/` copy and validate tooling), Qdrant, or pgvector. `docs/chroma-cloud-behaviour.md` facts are Cloud-only and must be re-measured on whatever replaces it. Other consumers: news-brief and the claude.ai connector reach it only through the MCP URL. The Aegypt OpenWebUI container is OSS Chroma, so it is unaffected.
+**How to apply:** treat any Chroma Cloud work as migration work. Options were weighed on 2026-11-07: self-hosted Chroma (reuses `migration/` copy and validate tooling), Qdrant, or pgvector. `docs/chroma-cloud-behaviour.md` facts are Cloud-only and must be re-measured on whatever replaces it. Other consumers: news-brief and the claude.ai connector reach it only through the MCP URL. Self-hosted OSS Chroma elsewhere is unaffected.

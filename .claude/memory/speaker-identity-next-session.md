@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 27309bd2-5b49-424f-acba-3c36276e31a7
-  modified: 2026-09-08T15:04:59.766Z
+  modified: 2026-12-14T18:58:19.924Z
 ---
 
 Four follow-ups agreed 2026-09-05. **Two of them are now built.** Design of
@@ -14,6 +14,8 @@ record: `docs/superpowers/specs/2026-09-05-identity-lifecycle-design.md`
 the phase gate".
 
 **1 + 2 were designed together and land in two phases.**
+
+**Tracked in Beads since 2026-12-14:** steps 3+4 are `viamodal-2wa`, phase 2 is `viamodal-vap` (blocked by 2wa). `IDENTITY_REPAIR_CAP` was still `0` that day.
 
 **PHASE 1 — BUILT AND DEPLOYED 2026-09-07 (`podcast-transcriber` v7, 18:21
 UTC). Landing-order steps 1 AND 2 of 4 done (2026-09-08); NEXT IS STEP 3,
