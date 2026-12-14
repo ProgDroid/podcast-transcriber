@@ -334,7 +334,7 @@ bump must wait until both of these hold:
 1. `RECHUNK_CAP` has been raised, after the one-episode trial (plan Task 7,
    `rechunk_trial.py`). At `0`, a bump moves the whole archive into `RECHUNK`
    and rewrites none of it.
-2. The parked crash case is fixed or explicitly accepted. A `RECHUNK` or
+2. The parked crash case (Beads `viamodal-e5z`) is fixed or explicitly accepted. A `RECHUNK` or
    `TRANSCRIBE` that crashes between upsert batches, on an episode larger than
    the store batch (`BATCH = 250` chunks, `corpus/store.py`), leaves head
    records at the current versions over an unnamed tail, and the next plan
