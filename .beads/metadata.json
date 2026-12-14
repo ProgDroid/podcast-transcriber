@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "viamodal",
+  "project_id": "0c8fe6e6-350b-4586-a9cd-386e10cedd6a"
+}
