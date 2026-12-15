@@ -1,23 +1,22 @@
 # NEXT
 
 ## Where we are
-The nightly pipeline is healthy on Modal v17, and the corpus lives on self-hosted Chroma on Fly.
+The nightly pipeline is healthy on Modal v18, and the corpus lives on self-hosted Chroma on Fly.
 The speaker-identity work is finished.
 
-New today, merged to `main` but **not deployed yet**: two alarms for silences the nightly used to
-miss (`viamodal-frq`, still open until the deploy).
+New today and live since v18 (deployed 15 December, 09:28 UTC): two alarms for silences the
+nightly used to miss.
 - `FEED EMPTY`: a show's feed came back with no episodes (down, an error page, blocked). That
   show fails the same night, and the message says what the feed returned.
 - `SHOW QUIET`: a show has had no new transcript for more than 45 days (the longest gaps so far are
   35 and 32 days). This is what would have caught Observing Japan going silent in June.
 
-Until the deploy, the live pipeline (v17) is one change behind `main`.
 
 ## How to run
 - Tests: `uv run pytest`. Lint: `uv run ruff check . && uv run ruff format --check . && uv run mypy`.
   After editing `transcribe.py`, also `uv run ruff check --select F821 transcribe.py`.
 - Format with `uv run ruff format .`, never `ruff format transcribe.py`: naming an excluded file reformats it.
-- Deploy the pipeline: `uv run modal deploy transcribe.py` (live is v17; `main` has the alarms on top).
+- Deploy the pipeline: `uv run modal deploy transcribe.py` (live version is v18, matching `main`).
 - Run the nightly by hand: `uv run python -c "import modal; print(modal.Function.from_name('podcast-transcriber','scheduled_job').spawn().object_id)"`.
 - Check the whole corpus (read-only): `uv run modal run migration/reconcile_report.py`. Healthy is `CLEAN: True`.
 - Open work: `bd ready`.
@@ -29,12 +28,12 @@ Jacob Shapiro Podcast), transcribes anything new, and prints one block per show 
     0 to transcribe, 0 to re-embed, 0 to rechunk (0 left).
     identity backlog 0 (repairing 0 this run, 0 left)
 
-Once the alarms are deployed, a healthy night looks exactly the same. The nightly now downloads
+With the alarms, a healthy night looks exactly the same. The nightly now downloads
 each feed itself, with a 60-second limit, so a feed that hangs fails that show instead of
 blocking the other one for two hours.
 
 ## Try this
-- After the deploy, nothing to try on a healthy night: the alarms are silent unless something is
+- Nothing to try on a healthy night: the alarms are silent unless something is
   wrong. The runbook section `FEED EMPTY`, `SHOW QUIET` and `FUTURE-DATED TRANSCRIPT` in
   `docs/operations.md` says what each one means and what to check first.
 
@@ -46,6 +45,8 @@ blocking the other one for two hours.
   problem(s)…"). Cosmetic, filed as `viamodal-yt2`.
 
 ## Tell me if
+- You get a failure email from the 16 December nightly, the first scheduled run with the alarms.
+  Expected: no alarm, both shows as before.
 - You get a failure email mentioning `FEED EMPTY` or `SHOW QUIET` that looks wrong to you (the
   show is clearly publishing).
 - Still open from yesterday: the first night a NEW episode comes in is the first real run of
@@ -60,7 +61,6 @@ blocking the other one for two hours.
   `bulk_embed` on out-of-date episodes when that happens; the nightly handles them.
 
 ## Known rough edges
-- The alarms are not deployed yet (see "Where we are").
 - `viamodal-yt2` (small, optional): the doubled show name above, and a `FEED EMPTY` message that
   doesn't say "not a feed" when a site serves a normal web page instead of the feed.
 
