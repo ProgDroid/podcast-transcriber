@@ -1,10 +1,12 @@
 """Task 7's one-episode RECHUNK trial: what it will do, and whether it held.
 
-`RECHUNK_CAP` ships at 0, and nothing is rules-stale today, so without a trial
-the first real delete-before-write would run on the next `RULES_VERSION` bump,
-up to 25 episodes per show at once. `rechunk_trial.py` runs it on ONE episode,
-on purpose. That script is thin Modal glue; every decision it acts on is made
-here, where mypy and the tests reach (plan decision 8's reasoning).
+`RECHUNK_CAP` shipped at 0 with nothing rules-stale, so without a trial the
+first real delete-before-write would have run on the next `RULES_VERSION`
+bump, up to 25 episodes per show at once. `rechunk_trial.py` runs it on ONE
+episode, on purpose (run 2026-12-14 on Geopolitical Cousins ep 87: TRIAL
+PASSED; the cap was then raised to 25). That script is thin Modal glue; every
+decision it acts on is made here, where mypy and the tests reach (plan
+decision 8's reasoning).
 
 Two decisions:
 

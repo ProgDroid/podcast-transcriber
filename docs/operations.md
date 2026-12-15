@@ -396,10 +396,10 @@ raised to 25.
 - **`to rechunk (N left)`** is a new count on the nightly line
   `X to transcribe, Y to re-embed, Z to rechunk (N left).` `N` is what
   `RECHUNK_CAP` held back. `RECHUNK_CAP` is a constant in
-  `corpus/planning.py`, per show per run, and ships at `0`: with it at `0` the
-  planner reports `RECHUNK` episodes and rewrites none. It is raised to `25` by
-  its own commit after a one-episode trial. Check the file for its current
-  value rather than this page.
+  `corpus/planning.py`, per show per run. It shipped at `0` (the planner
+  reported `RECHUNK` episodes and rewrote none) and was raised to `25` by its
+  own commit after the one-episode trial on 2026-12-14. Check the file for its
+  current value rather than this page.
 - **`RECHUNK HELD: <show>: N episode(s) planned for RECHUNK held by
   RECHUNK_CAP = 0: epX (date), ...`** is a failure line, so the nightly
   ends as a failure whenever the cap holds an episode back. While the cap is

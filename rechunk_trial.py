@@ -1,10 +1,11 @@
 """Task 7: run the RECHUNK delete-before-write once, on ONE episode, on purpose.
 
-WHY THIS EXISTS. `RECHUNK_CAP` ships at 0 and nothing is rules-stale today, so
-without this the first real delete-before-write would happen on the next
-`RULES_VERSION` bump, up to 25 episodes per show at once. This runs it once,
-with a fresh backup behind it (`modal run backup.py` first), and reads the
-episode back.
+WHY THIS EXISTS. `RECHUNK_CAP` shipped at 0 with nothing rules-stale, so
+without this the first real delete-before-write would have happened on the
+next `RULES_VERSION` bump, up to 25 episodes per show at once. This runs it
+once, with a fresh backup behind it (`modal run backup.py` first), and reads
+the episode back. Run 2026-12-14 on Geopolitical Cousins ep 87: TRIAL PASSED;
+the cap was then raised to 25.
 
 THIN GLUE. Every decision -- what to pre-register, when to refuse, whether the
 trial held -- is `corpus/trial.py`'s, where the tests reach. The write is the

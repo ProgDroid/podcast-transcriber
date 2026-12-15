@@ -136,12 +136,11 @@ episode's records before writing, and `upsert_then_prune` upserts first *on
 purpose* so a crash mid-write leaves more data rather than less. Reversing
 that is a write-path decision with its own failure modes.
 
-> **RESOLVED (once deployed)** by phase 2 of
+> **RESOLVED** by phase 2 of
 > [the identity lifecycle design](superpowers/specs/2026-09-05-identity-lifecycle-design.md),
-> implemented on branch `identity-phase-2` and not yet deployed as of
-> 2026-12-14. `TRANSCRIBE` and `RECHUNK` delete an episode's records before
-> writing, so a stale name cannot survive on a moved chunk boundary. Until
-> the deploy, the phase-1 guard is what is live.
+> deployed 2026-12-14 (v13). `TRANSCRIBE` and `RECHUNK` delete an episode's
+> records before writing, so a stale name cannot survive on a moved chunk
+> boundary. The phase-1 guard is gone.
 >
 > History. Designed before it was built: phase 2 of
 > [the identity lifecycle design](superpowers/specs/2026-09-05-identity-lifecycle-design.md)
@@ -153,11 +152,10 @@ that is a write-path decision with its own failure modes.
 > delete is only affordable **because** phase 1's repair path now exists to
 > re-earn a cleared name.
 >
-> Update 2026-12-14: phase 2 is implemented on branch `identity-phase-2`
-> and not yet deployed. Once it is, the delete on `TRANSCRIBE` and `RECHUNK`
-> clears stale names and the phase-1 guard (which withheld `identity_version`
-> from an episode whose stored records already carried a name) is gone.
-> Until then the guard is what is live. See `docs/operations.md`.
+> Update 2026-12-14: phase 2 is deployed (v13). The delete on `TRANSCRIBE`
+> and `RECHUNK` clears stale names and the phase-1 guard (which withheld
+> `identity_version` from an episode whose stored records already carried a
+> name) is gone. See `docs/operations.md`.
 
 ---
 
