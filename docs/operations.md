@@ -107,6 +107,36 @@ Its `FEEDS` holds only JSP; add the show the refusal names.
 **Adding a show deliberately** (a bulk ingest) is refused too. Raise the
 threshold in the commit that adds the show, and lower it afterwards.
 
+### `FEED EMPTY`, `SHOW QUIET` and `FUTURE-DATED TRANSCRIPT`
+
+Three ways a show fails that used to be silent (`corpus/alarms.py`; design
+`docs/superpowers/specs/2026-12-15-empty-feed-alarm-design.md`). Each fails
+only its own show; the other show still runs and the night ends in the usual
+failure email. None of them writes or deletes anything.
+
+- **`FEED EMPTY`**: the feed yielded 0 episodes with audio. Raised before
+  planning, so the show does nothing that night. The message names the HTTP
+  `status` (`none` when no response came back: DNS, refused, reset, or the
+  60 s `FEED_TIMEOUT_S` in `transcribe.py`), `bozo` (feedparser could not
+  parse the body), `entries` (`entries=12` with 0 episodes means the items
+  lost their audio links) and the error. First check: fetch the feed from your
+  own machine and compare. Modal and local fetches have disagreed before
+  (Observing Japan on 2026-12-14: Modal got 0, a local fetch got 7), which
+  points at the host treating Modal's traffic differently, not at the show.
+- **`SHOW QUIET`**: the show's newest transcript on the volume is more than
+  `QUIET_SHOW_DAYS` (45) days old. Largest gaps seen: 35 days (Cousins), 32
+  (Jacob Shapiro). Raised after the night's work, so it never blocks repairs.
+  Check the show's site for a hiatus, a cancellation or a moved feed. If
+  Cousins publishes nothing after its 2026-12-04 episode, this first fires in
+  the 2027-01-19 nightly.
+- **`FUTURE-DATED TRANSCRIPT`**: a transcript of the show is dated after
+  tomorrow (UTC). It is left out of the quiet check, which it would otherwise
+  hold silent until that date. Check that episode's pubDate in the feed.
+
+**An alarm you accept** (a cancelled show, a long break) has no mute: drop the
+show from `scheduled_job`'s list and deploy, as was done for Observing Japan
+(fe54073). Its stored episodes stay searchable.
+
 ## Cutting over to a new collection
 
 Both apps read `CHROMA_COLLECTION` from the `podcast-secrets` Modal secret. It

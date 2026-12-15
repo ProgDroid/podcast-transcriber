@@ -57,11 +57,50 @@ VOLUME_PATH = "/transcripts"
 MODEL_PATH = "/models"
 
 
-def parse_all_episodes(feed_url: str):
-    import feedparser
-    import email.utils
+# Per socket operation, for the feed download. feedparser passes no timeout to
+# urllib (measured on 6.0.11), so a feed that accepts the connection and then
+# stalls would hang `transcribe` for its whole 7200 s -- and `scheduled_job`
+# has the same 7200 s, so the show after it would never run.
+FEED_TIMEOUT_S = 60
 
-    feed = feedparser.parse(feed_url)
+
+def parse_all_episodes(feed_url: str):
+    return parse_feed(feed_url)[0]
+
+
+def parse_feed(feed_url: str):
+    """The feed's episodes, and what the fetch reported (for FEED EMPTY).
+
+    The download is done here, with a timeout, rather than by feedparser, and
+    every download failure is caught: an unreachable feed must become a named
+    FEED EMPTY failure for this show, not a raw traceback or a hang.
+    """
+    import email.utils
+    import urllib.error
+    import urllib.request
+
+    import feedparser
+
+    from corpus.alarms import feed_fetch_of
+
+    status: int | None = None
+    fetch_error: BaseException | None = None
+    body = b""
+    request = urllib.request.Request(
+        feed_url, headers={"User-Agent": feedparser.USER_AGENT}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=FEED_TIMEOUT_S) as response:
+            status = response.status
+            body = response.read()
+    except urllib.error.HTTPError as e:
+        status = e.code
+        fetch_error = e
+    except Exception as e:
+        fetch_error = e
+
+    feed = feedparser.parse(body)
+    fetch = feed_fetch_of(feed, status, fetch_error)
     episodes = []
 
     for entry in feed.entries:
@@ -102,7 +141,7 @@ def parse_all_episodes(feed_url: str):
                 }
             )
 
-    return episodes
+    return episodes, fetch
 
 
 def _embed_chunks(chunks: list, embedding_model) -> list[list[float]]:
@@ -436,6 +475,9 @@ def transcribe(feed_url: str, show_name: str):
     nothing else writes overnight, and upsert_then_prune is idempotent, so a
     stale plan costs a redundant re-embed rather than a wrong corpus.
     """
+    from datetime import UTC, datetime
+
+    from corpus.alarms import empty_feed_alarm, quiet_show_alarms
     from corpus.completeness import plan_episode
     from corpus.planning import (
         IDENTITY_REPAIR_CAP,
@@ -457,8 +499,15 @@ def transcribe(feed_url: str, show_name: str):
 
     collection = get_chroma_collection()
 
-    episodes = parse_all_episodes(feed_url)
+    episodes, fetch = parse_feed(feed_url)
     print(f"Found {len(episodes)} episodes in feed.")
+    # Raised before planning: with 0 feed episodes the feed-driven planner has
+    # nothing to do, and a quiet "nothing to do" is exactly the silence this
+    # replaces. scheduled_job's per-show try keeps the other show running.
+    feed_alarm = empty_feed_alarm(show_name, len(episodes), fetch)
+    if feed_alarm:
+        print(feed_alarm)
+        raise RuntimeError(feed_alarm)
 
     def read_transcript(episode: dict) -> str | None:
         path = _transcript_path(show_name, episode)
@@ -564,6 +613,16 @@ def transcribe(feed_url: str, show_name: str):
                 f"IDENTIFY_ONLY -- the update wrote nothing."
             )
 
+    # After the night's work, so an episode transcribed this run counts, and
+    # so the check never blocks that night's repairs. Reload: process_episodes
+    # wrote from another container.
+    volume.reload()
+    for alarm in quiet_show_alarms(
+        show_name, os.listdir(VOLUME_PATH), datetime.now(UTC).date()
+    ):
+        print(alarm)
+        failures.append(alarm)
+
     print("\nAll done.")
 
     if failures:
@@ -574,7 +633,8 @@ def transcribe(feed_url: str, show_name: str):
             + len(to_identify)
         )
         raise RuntimeError(
-            f"{len(failures)} of {work} episodes failed:\n" + "\n".join(failures)
+            f"{show_name}: {len(failures)} problem(s), {work} episode(s) of work "
+            f"planned:\n" + "\n".join(failures)
         )
 
 
