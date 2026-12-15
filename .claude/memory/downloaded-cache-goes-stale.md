@@ -17,3 +17,5 @@ Show composition as of 2026-09-02: The Jacob Shapiro Podcast 356, Geopolitical C
 **Why:** the staleness was invisible because nothing recorded when the cache was taken, and every figure derived from it looked entirely plausible. It also concealed a real change — the corpus has drifted toward more speakers and shorter turns since May 2026.
 
 **How to apply:** refresh before any measurement, and make whatever you produce state its own inputs. `speaker_stats.py` prints `dir=`, `files=` and `gap_cap=` on every run for exactly this reason. See [[chroma-v2-collection-cutover]] for the other place this corpus's state lives.
+
+**When only filenames or dates are needed, skip the download:** `MSYS_NO_PATHCONV=1 uv run modal volume ls podcast-transcripts / --json` lists every file on the live volume (469 files, 2 dirs on 2026-12-15) and `corpus.identity.parse_transcript_filename` gives show/episode/date. Used for the feed alarms' 45-day threshold (largest gaps 35 Cousins, 32 JSP).

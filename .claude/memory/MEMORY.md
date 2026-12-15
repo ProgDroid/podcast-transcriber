@@ -15,3 +15,4 @@
 - [Chroma Cloud retirement](chroma-cloud-retirement.md) — CUT OVER to self-hosted Chroma on Fly 2026-11-07 (3bfe827 deployed, verified live); follow-ups: first nightly + first weekly backup + restore drill, Fly uptime check on/after 2026-11-14; CLI `flyctl`, org alias `personal`; reconcile_report.py was missed and read Cloud until 2026-12-14 (fixed)
 - [ruff format by path ignores excludes](ruff-format-explicit-path.md) — `ruff format transcribe.py` reformats the excluded file anyway; use `ruff format .` or `--force-exclude`
 - [Hosting boundaries](hosting-boundaries.md) — never expose his DIY server to the internet; confirm a paid host's price against his current bill first
+- [Pre-deploy live probes](pre-deploy-live-probes.md) — `modal run transcribe.py::transcribe` runs undeployed code on real data; system `py` can import transcribe.py (has modal + feedparser)
