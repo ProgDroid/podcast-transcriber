@@ -649,3 +649,71 @@ def test_a_crash_after_the_delete_leaves_zero_records(collection):
         )
         is Action.RECHUNK
     )
+
+
+# --- clear_before_commit (viamodal-6a3) -------------------------------------
+#
+# TRANSCRIBE deletes the episode's records BEFORE committing the new
+# transcript, so old-transcript records can never sit beside a new transcript
+# when identification or embedding is killed. The selection is the
+# replace_identity delete's own, so the tests above cover what it reaches.
+
+
+def _clear(collection, commit, guid=None):
+    from corpus.writing import clear_before_commit
+
+    return clear_before_commit(
+        collection,
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        episode_guid=guid,
+        commit=commit,
+    )
+
+
+def test_clear_before_commit_deletes_before_the_transcript_is_committed(collection):
+    _write(collection, 3)
+    seen = []
+
+    def commit():
+        seen.append(len(paged_get_ids(collection, episode_where(SHOW, EP, DATE))))
+
+    assert _clear(collection, commit) == 3
+    assert seen == [0]
+
+
+def test_clear_before_commit_does_not_commit_if_the_delete_fails(collection):
+    _write(collection, 3)
+    committed = []
+
+    def broken_delete(*args, **kwargs):
+        raise RuntimeError("store unreachable")
+
+    collection.delete = broken_delete
+    with pytest.raises(RuntimeError, match="store unreachable"):
+        _clear(collection, lambda: committed.append(True))
+    assert committed == []
+
+
+def test_clear_before_commit_reaches_the_guid_arm_and_spares_the_book(collection):
+    _seed_book(collection, 2, guid="g-73")
+    upsert_then_prune(
+        collection,
+        _chunks_for(SHOW, "1", "2020-01-01", 2, guid="g-73"),
+        _embeddings(2),
+        show=SHOW,
+        episode_number="1",
+        date_str="2020-01-01",
+        episode_guid="g-73",
+    )
+
+    assert _clear(collection, lambda: None, guid="g-73") == 2
+    assert paged_get_ids(collection, episode_where(SHOW, "1", "2020-01-01")) == []
+    assert len(paged_get_ids(collection, {"source": {"$eq": "book"}})) == 2
+
+
+def test_clear_before_commit_on_a_new_episode_deletes_nothing(collection):
+    committed = []
+    assert _clear(collection, lambda: committed.append(True)) == 0
+    assert committed == [True]

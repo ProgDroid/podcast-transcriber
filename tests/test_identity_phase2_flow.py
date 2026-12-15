@@ -378,6 +378,115 @@ def test_a_crash_between_upsert_batches_is_repaired_not_skipped(monkeypatch):
     assert _plan(collection) is Action.SKIP
 
 
+def test_a_re_transcribe_killed_after_its_commit_carries_no_old_names(
+    collection, monkeypatch
+):
+    """viamodal-6a3 (review M12): no old-transcript names on a new transcript.
+
+    The episode is stored and identified from transcript A, and A's map is on
+    the volume. Its transcript goes missing, so the nightly re-transcribes it:
+    transcript B, whose diarisation numbered the clusters differently (A's
+    SPEAKER_00 is B's SPEAKER_01). The run commits B and is then killed during
+    identification. Had A's records survived beside B, the next EMBED_ONLY
+    carry would join A's names onto B's labels by label and certify them.
+    `clear_before_commit` deletes them first, so the next night starts from
+    zero records, carries nothing, and A's map is refused by its fingerprint.
+    """
+    from corpus.writing import clear_before_commit
+
+    old = _build(monkeypatch, 20)
+    stamp_chunks(old, NAMES, identity_version=IDENTITY_VERSION)
+    _store(collection, old)
+    old_map = map_payload(
+        build_identity_map(
+            [m for _, _, m in _records(collection)], identity_version=IDENTITY_VERSION
+        )[0],
+        TEXT,
+        identity_version=IDENTITY_VERSION,
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+    )
+
+    text_b = TEXT
+    for a, b in (
+        ("SPEAKER_00", "TMP"),
+        ("SPEAKER_01", "SPEAKER_00"),
+        ("TMP", "SPEAKER_01"),
+    ):
+        text_b = text_b.replace(a, b)
+    assert text_b != TEXT
+
+    # The control: had A's records survived beside B, the carry would stamp
+    # A's names onto B's labels -- Alice onto what B calls SPEAKER_00, which
+    # is Bob's voice -- and certify the episode.
+    hazard = build_chunks_from_text(text_b, SHOW, EP, "", DATE)
+    stamped, refused, unmapped = carry_identity(
+        [m for _, _, m in _records(collection)],
+        hazard,
+        identity_version=IDENTITY_VERSION,
+    )
+    assert stamped > 0 and refused == [] and unmapped == []
+    assert any(
+        c["metadata"]["speaker"] == "SPEAKER_00"
+        and c["metadata"]["speaker_id"] == "Alice"
+        and "b0" in c["text"].split()  # one of Bob's words
+        for c in hazard
+    )
+
+    volume: dict[str, str] = {}
+    deleted = clear_before_commit(
+        collection,
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        episode_guid=None,
+        commit=lambda: volume.update(transcript=text_b),
+    )
+    assert deleted == len(old)
+    assert volume == {"transcript": text_b}
+    # ...and the run is killed here, during identification.
+
+    def plan_b():
+        return plan_episode(
+            collection,
+            show=SHOW,
+            episode_number=EP,
+            date_str=DATE,
+            transcript_text=text_b,
+        )
+
+    assert _records(collection) == []
+    assert plan_b() is Action.RECHUNK
+
+    chunks_b = build_chunks_from_text(text_b, SHOW, EP, "", DATE)
+    saved: list[dict] = []
+    rewrite = rechunk_write(
+        collection,
+        chunks_b,
+        [[1.0]] * len(chunks_b),
+        text_b,
+        show=SHOW,
+        episode_number=EP,
+        date_str=DATE,
+        episode_guid=None,
+        save_map=saved.append,
+    )
+    assert rewrite["stamped"] == 0 and saved == []
+    for _id, _doc, meta in _records(collection):
+        assert "speaker_id" not in meta
+        assert "identity_version" not in meta
+    assert plan_b() is Action.IDENTIFY_ONLY
+
+    # A's map would have named B's clusters the wrong way round; it is refused,
+    # so the repair goes to audio.
+    labels = {m["speaker"] for _, _, m in _records(collection)}
+    assert (
+        identified_from_map(old_map, text_b, labels, identity_version=IDENTITY_VERSION)
+        is None
+    )
+
+
 def test_the_carry_joins_on_label_not_position(monkeypatch):
     # Pure check on the same fixtures, so the mutation has a second witness
     # that does not go through the collection.

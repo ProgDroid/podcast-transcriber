@@ -387,7 +387,12 @@ raised to 25.
   `corpus/writing.py::upsert_then_prune`). The phase-1 guard that withheld
   `identity_version` after a re-transcribe, and its `IDENTITY NOT CERTIFIED`
   line, are removed. Book and other non-episode records are excluded from the
-  delete; see `tests/test_write_path.py`.
+  delete; see `tests/test_write_path.py`. Since 2026-12-14 (Beads
+  `viamodal-6a3`) the delete runs earlier, BEFORE the new transcript is
+  written and committed (`corpus/writing.py::clear_before_commit`), so a run
+  killed during identification or embedding cannot leave the old transcript's
+  records beside the new one for the next night's carry to certify. The log
+  line is `Transcript saved: <path> (N old record(s) deleted first)`.
 - **`to rechunk (N left)`** is a new count on the nightly line
   `X to transcribe, Y to re-embed, Z to rechunk (N left).` `N` is what
   `RECHUNK_CAP` held back. `RECHUNK_CAP` is a constant in

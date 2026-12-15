@@ -618,6 +618,7 @@ def process_episodes(
     from corpus.identify import identify_clusters, stamp_chunks
     from corpus.identity import IDENTITY_VERSION
     from corpus.rechunk import rechunk_write
+    from corpus.writing import clear_before_commit
 
     # WHERE HUGGING FACE CACHES ITS WEIGHTS, decided ONCE and here.
     #
@@ -848,10 +849,29 @@ def process_episodes(
                 start = segment["start"]
                 lines.append(f"[{speaker}] {start:.1f}s - {text}")
 
-            with open(out_path, "w") as f:
-                f.write("\n".join(lines))
-            volume.commit()
-            print(f"Transcript saved: {out_path}")
+            # Old records first, then the transcript (viamodal-6a3): a kill
+            # during identification or embedding below must not leave the old
+            # transcript's records beside this new transcript, or the next
+            # night's carry certifies their names on renumbered clusters.
+            # The write sits inside the commit so the file cannot reach the
+            # volume before the delete has run.
+            def _write_transcript() -> None:
+                with open(out_path, "w") as f:
+                    f.write("\n".join(lines))
+                volume.commit()
+
+            cleared = clear_before_commit(
+                collection,
+                show=show_name,
+                episode_number=episode_number,
+                date_str=date_str,
+                episode_guid=episode.get("guid"),
+                commit=_write_transcript,
+            )
+            print(
+                f"Transcript saved: {out_path}"
+                + (f" ({cleared} old record(s) deleted first)" if cleared else "")
+            )
 
             print("Chunking and embedding...")
             chunks = build_chunks(

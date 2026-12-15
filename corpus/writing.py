@@ -115,6 +115,78 @@ def _episode_ids_and_non_episode_ids(
     return existing, non_episode
 
 
+def delete_episode_records(
+    collection,
+    *,
+    show: str,
+    episode_number: str,
+    date_str: str,
+    episode_guid: str | None,
+    before_delete: Callable[[], None] | None = None,
+) -> int:
+    """Delete every record the episode occupies, non-episode records excepted.
+
+    Both arms (`_episode_ids_and_non_episode_ids`). `before_delete` runs once,
+    ahead of the first delete, and only when there is something to delete.
+    Returns how many records were deleted.
+
+    `existing - non_episode`, NOT the prune's `to_prune`: that one has the
+    incoming ids subtracted, and those are exactly the records whose stale
+    stamps `replace_identity` exists to clear. The non-episode guard is the
+    prune's (see `upsert_then_prune`).
+    """
+    existing, non_episode = _episode_ids_and_non_episode_ids(
+        collection,
+        show=show,
+        episode_number=episode_number,
+        date_str=date_str,
+        episode_guid=episode_guid,
+    )
+    to_delete = sorted(existing - non_episode)
+    if to_delete:
+        if before_delete is not None:
+            before_delete()
+        for batch in batched(to_delete, BATCH):
+            collection.delete(ids=batch)
+    return len(to_delete)
+
+
+def clear_before_commit(
+    collection,
+    *,
+    show: str,
+    episode_number: str,
+    date_str: str,
+    episode_guid: str | None,
+    commit: Callable[[], None],
+) -> int:
+    """Delete the episode's records, THEN commit its new transcript.
+
+    For TRANSCRIBE (viamodal-6a3, review M12). Between committing a new
+    transcript and writing its chunks the run identifies on the GPU and
+    embeds, for minutes. A kill in that window used to leave the OLD
+    transcript's records beside the NEW transcript, and the next EMBED_ONLY
+    carried their names onto the new transcript's cluster labels by label and
+    certified them: diarisation numbers clusters per run, so the same label
+    can be a different voice. Deleting first means a kill anywhere lands in a
+    state the planner already handles: no transcript (TRANSCRIBE again), or
+    the new transcript over zero records (RECHUNK with nothing to carry, then
+    IDENTIFY_ONLY, where an old saved map is refused by its fingerprint).
+
+    If the delete raises, `commit` is not called. Returns how many records
+    were deleted.
+    """
+    deleted = delete_episode_records(
+        collection,
+        show=show,
+        episode_number=episode_number,
+        date_str=date_str,
+        episode_guid=episode_guid,
+    )
+    commit()
+    return deleted
+
+
 def upsert_then_prune(
     collection,
     chunks: list[dict],
@@ -147,24 +219,14 @@ def upsert_then_prune(
 
     deleted = 0
     if replace_identity:
-        # `existing - non_episode`, NOT the prune's `to_prune`: that one has
-        # the incoming ids subtracted, and those are exactly the records whose
-        # stale stamps this delete exists to clear. The non-episode guard
-        # applies unchanged (see the prune below).
-        existing, non_episode = _episode_ids_and_non_episode_ids(
+        deleted = delete_episode_records(
             collection,
             show=show,
             episode_number=episode_number,
             date_str=date_str,
             episode_guid=episode_guid,
+            before_delete=before_delete,
         )
-        to_delete = sorted(existing - non_episode)
-        if to_delete:
-            if before_delete is not None:
-                before_delete()
-            for batch in batched(to_delete, BATCH):
-                collection.delete(ids=batch)
-        deleted = len(to_delete)
 
     if _skip_upsert:
         return {"written": 0, "pruned": 0, "deleted": deleted}
