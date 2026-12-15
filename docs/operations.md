@@ -116,10 +116,13 @@ failure email. None of them writes or deletes anything.
 
 - **`FEED EMPTY`**: the feed yielded 0 episodes with audio. Raised before
   planning, so the show does nothing that night. The message names the HTTP
-  `status` (`none` when no response came back: DNS, refused, reset, or the
-  60 s `FEED_TIMEOUT_S` in `transcribe.py`), `bozo` (feedparser could not
-  parse the body), `entries` (`entries=12` with 0 episodes means the items
-  lost their audio links) and the error. First check: fetch the feed from your
+  `status` (`none` when no response headers arrived: DNS, refused, or a stall
+  past `FEED_TIMEOUT_S` in `transcribe.py`, 60 s per socket operation rather
+  than in total; a status WITH an error means the headers came but the body
+  read failed, and the partial body is discarded), `bozo` (feedparser could
+  not parse the body; a well-formed HTML page can still read `bozo=False`),
+  `entries` (`entries=12` with 0 episodes means the items lost their audio
+  links) and the error. First check: fetch the feed from your
   own machine and compare. Modal and local fetches have disagreed before
   (Observing Japan on 2026-12-14: Modal got 0, a local fetch got 7), which
   points at the host treating Modal's traffic differently, not at the show.

@@ -3,6 +3,26 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+
+
+def feedparser_response_headers(
+    headers: Iterable[tuple[str, str]], final_url: str
+) -> dict[str, str]:
+    """The HTTP response headers in the form `feedparser.parse` takes them.
+
+    The pipeline downloads the feed itself (for the timeout) and hands
+    feedparser bytes. Without these, feedparser loses the `content-type`
+    charset it had when it fetched the feed itself: a latin-1 feed with no XML
+    declaration then parses with bozo set (measured on 6.0.11; with the
+    headers, bozo clears). The URL after redirects stands in for
+    `content-location`, feedparser's base URL for relative links in content,
+    unless the server sent one. (A relative enclosure href is not resolved
+    either way, measured on the same version.)
+    """
+    out = {name.lower(): value for name, value in headers}
+    out.setdefault("content-location", final_url)
+    return out
 
 
 def entry_guid(entry: dict) -> str | None:

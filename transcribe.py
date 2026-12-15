@@ -82,24 +82,34 @@ def parse_feed(feed_url: str):
     import feedparser
 
     from corpus.alarms import feed_fetch_of
+    from corpus.feed import feedparser_response_headers
 
     status: int | None = None
     fetch_error: BaseException | None = None
     body = b""
+    headers: dict[str, str] = {}
     request = urllib.request.Request(
         feed_url, headers={"User-Agent": feedparser.USER_AGENT}
     )
     try:
         with urllib.request.urlopen(request, timeout=FEED_TIMEOUT_S) as response:
             status = response.status
+            headers = feedparser_response_headers(
+                response.headers.items(), response.url
+            )
             body = response.read()
     except urllib.error.HTTPError as e:
         status = e.code
         fetch_error = e
+        e.close()
     except Exception as e:
+        # A read that fails after the headers keeps `status` and discards the
+        # partial body: a truncated feed would parse into a few episodes and
+        # stay silent, where an empty one raises FEED EMPTY.
+        body = b""
         fetch_error = e
 
-    feed = feedparser.parse(body)
+    feed = feedparser.parse(body, response_headers=headers)
     fetch = feed_fetch_of(feed, status, fetch_error)
     episodes = []
 
