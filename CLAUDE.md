@@ -68,6 +68,10 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pyt
 CI (`.github/workflows/ci.yml`) runs the same on Python 3.12, matching the Modal
 containers (the dev machine runs 3.14). Probes needing `feedparser` run under system `py`.
 
+`transcribe.py` is outside ruff and mypy and no test imports it: after editing it, also run
+`uv run ruff check --select F821 transcribe.py` (undefined names; its 3 other F errors predate
+2026-12-15).
+
 ## Architecture Overview
 
 Two Modal apps: `transcribe.py` (nightly RSS → WhisperX/T4 → chunks → BGE → Chroma) and

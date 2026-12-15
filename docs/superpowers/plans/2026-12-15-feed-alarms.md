@@ -38,7 +38,7 @@ Measured on feedparser 6.0.11 (system `py`; the image pins 6.0.12): `feedparser.
 ## Review Focus
 
 1. A feed that returns an HTML error page with HTTP 200: `bozo` is set, status 200, 0 entries. Expect `FEED EMPTY` naming status 200 and the parse error (Task 1 test).
-2. No HTTP response at all (DNS failure, refused, timed out, reset mid-read): the fetch raises. Expect `FEED EMPTY` with `status=none` and the exception, never a raw traceback or a hang (Task 1 test for the message; Task 2 Step 1 catches every exception).
+2. No HTTP response at all (DNS failure, refused, timed out, reset mid-read): the fetch raises. Expect `FEED EMPTY` with `status=none` and the exception, never a raw traceback or a hang. (Corrected by the final review: a timeout or reset AFTER the headers arrive keeps the real status, e.g. `status=200` with the error; `none` means no headers came.) (Task 1 test for the message; Task 2 Step 1 catches every exception).
 3. A feed with entries but no enclosures: 0 episodes although entries exist. Expect `FEED EMPTY` saying `entries=<n>` (Task 1 test).
 4. Another show's transcripts on the volume (one whose name contains this show's name), non-transcript entries (`renumbered`, `identity-maps`), a filename with an impossible date (`2026-02-30`, which `_FILENAME_RE` accepts), and a transcript dated in the future: none may count toward the newest date or crash; the future-dated one is reported (Task 1 tests).
 5. The quiet check running in the real container: it is after the GPU work and outside every gate, so a NameError there would first surface in the deployed nightly. Task 2 Step 8 runs it against the real volume before any deploy.
